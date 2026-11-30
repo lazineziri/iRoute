@@ -1,0 +1,53 @@
+schema_version = 1
+
+[execution]
+profile = "balanced"
+effort = "medium"
+reasoning = "auto"
+max_parallel_tasks = 2
+
+[budget]
+max_model_calls = 30
+max_total_tokens = 150000
+max_api_cost_usd = 5.0
+max_wall_time_seconds = 1800
+
+[security]
+approval = "on-request"
+sandbox = "workspace-write"
+allow_network_for_tools = false
+allowed_paths = ["."]
+
+[context]
+respect_gitignore = true
+max_input_files = 100
+max_context_tokens = 64000
+
+[cache]
+enabled = true
+ttl_seconds = 86400
+max_size_mb = 1024
+sensitive_policy = "project-isolated"
+
+[reporting]
+output_format = "md"
+redact_paths = false
+include_usage = true
+
+[slots.architect]
+model = "auto"
+fallback = []
+
+[slots.executor]
+model = "auto"
+fallback = []
+
+[slots.worker]
+model = "auto"
+fallback = []
+
+[slots.scout]
+model = "auto"
+fallback = []
+
+[providers]

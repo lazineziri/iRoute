@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "security-defaults",
+      "goal": "Report the default approval setting and sandbox mode in the security section. Cite the exact setting lines.",
+      "input": "crates/iroute-app/src/defaults.toml",
+      "required": ["on-request", "workspace-write"]
+    },
+    {
+      "id": "core-modules",
+      "goal": "Name the two modules declared in this Rust library. Quote a module declaration from the source.",
+      "input": "crates/iroute-core/src/lib.rs",
+      "required": ["configuration", "report"]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+[package]
+name = "iroute-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+default-run = "iroute"
+
+[[bin]]
+name = "iroute"
+path = "src/main.rs"
+
+[features]
+coding = ["iroute-app/coding"]
+
+[dependencies]
+clap.workspace = true
+iroute-app.workspace = true
+iroute-core.workspace = true
+rpassword = "7"
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+jsonschema = { version = "0.33", default-features = false }
+rusqlite.workspace = true
+tempfile.workspace = true

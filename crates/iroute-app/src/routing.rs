@@ -1,0 +1,705 @@
+use std::{collections::BTreeSet, time::Duration};
+
+use iroute_core::{
+    Approval, Config, Effort, ModelPolicy, Position, Profile, Provider, is_model_ref,
+};
+use iroute_providers::{
+    ANTHROPIC_ENDPOINT, Anthropic, Capabilities, ChatRequest, ModelReply, OPENAI_ENDPOINT, Ollama,
+    OpenAi, ProviderError,
+};
+use serde::Serialize;
+
+use crate::{
+    ProjectPaths, configuration::user_providers, credentials, execution::RunError,
+    isolated_model::IsolatedOllama, sandbox::valid_image_id,
+};
+
+const INSPECTION_TIMEOUT: Duration = Duration::from_secs(5);
+pub const OLLAMA_ENDPOINT: &str = "http://127.0.0.1:11434";
+
+pub enum Adapter {
+    Ollama(Ollama),
+    IsolatedOllama(IsolatedOllama),
+    OpenAi(OpenAi),
+    Anthropic(Anthropic),
+}
+
+impl Adapter {
+    fn api_policy(&self, paths: &ProjectPaths, id: &str) -> Result<Option<Provider>, RunError> {
+        match self {
+            Self::Ollama(_) | Self::IsolatedOllama(_) => Ok(None),
+            Self::OpenAi(_) => trusted_api(paths, id, "openai-api").map(Some),
+            Self::Anthropic(_) => trusted_api(paths, id, "anthropic-api").map(Some),
+        }
+    }
+
+    pub fn list(&self, timeout: Duration) -> Result<Vec<String>, RunError> {
+        let models = match self {
+            Self::Ollama(adapter) => adapter.list(timeout)?,
+            Self::IsolatedOllama(adapter) => adapter.list(timeout)?,
+            Self::OpenAi(adapter) => adapter.list(timeout)?,
+            Self::Anthropic(adapter) => adapter.list(timeout)?,
+        };
+        Ok(models)
+    }
+
+    fn model(&self, name: &str, timeout: Duration) -> Result<Capabilities, RunError> {
+        match self {
+            Self::Ollama(adapter) => Ok(adapter.model(name, timeout)?),
+            Self::IsolatedOllama(adapter) => adapter.model(name, timeout),
+            Self::OpenAi(adapter) => api_capabilities(adapter.check_model(name, timeout)),
+            Self::Anthropic(adapter) => Ok(adapter.model(name, timeout)?),
+        }
+    }
+
+    pub(crate) fn chat(
+        &self,
+        request: ChatRequest<'_>,
+        timeout: Duration,
+    ) -> Result<ModelReply, RunError> {
+        match self {
+            Self::Ollama(adapter) => Ok(adapter.chat(request, timeout)?),
+            Self::IsolatedOllama(adapter) => adapter.chat(request, timeout),
+            Self::OpenAi(adapter) => Ok(adapter.chat(request, timeout)?),
+            Self::Anthropic(adapter) => Ok(adapter.chat(request, timeout)?),
+        }
+    }
+}
+
+fn api_capabilities(result: Result<(), ProviderError>) -> Result<Capabilities, RunError> {
+    result?;
+    Ok(Capabilities {
+        source: "unknown",
+        ..Capabilities::default()
+    })
+}
+
+fn canonical_api(kind: &str) -> Option<&'static str> {
+    match kind {
+        "openai-api" => Some(OPENAI_ENDPOINT),
+        "anthropic-api" => Some(ANTHROPIC_ENDPOINT),
+        _ => None,
+    }
+}
+
+pub fn is_api_provider(kind: &str) -> bool {
+    canonical_api(kind).is_some()
+}
+
+pub fn validate_provider(provider: &Provider) -> Result<(), RunError> {
+    if provider.kind != "ollama-isolated" && provider.image.is_some() {
+        return Err(RunError::invalid(
+            "invalid_provider",
+            "Only isolated Ollama accepts a Docker image.",
+        ));
+    }
+    match provider.kind.as_str() {
+        "ollama" => {
+            if provider.auth_ref.is_some() {
+                return Err(unavailable(
+                    "Ollama uses an unauthenticated loopback endpoint.",
+                ));
+            }
+            Ollama::validate_endpoint(provider.endpoint.as_deref().unwrap_or(OLLAMA_ENDPOINT))?;
+            Ok(())
+        }
+        "ollama-isolated" => {
+            if provider.endpoint.is_some()
+                || provider.auth_ref.is_some()
+                || !provider.image.as_deref().is_some_and(valid_image_id)
+            {
+                return Err(RunError::invalid(
+                    "invalid_provider",
+                    "Isolated Ollama needs a full local sha256 image ID and uses no endpoint or API key.",
+                ));
+            }
+            Ok(())
+        }
+        kind if let Some(official) = canonical_api(kind) => {
+            if provider.endpoint.as_deref().is_none_or(|endpoint| {
+                endpoint
+                    .strip_prefix(official)
+                    .is_some_and(|path| matches!(path, "" | "/" | "/v1" | "/v1/"))
+            }) {
+                Ok(())
+            } else {
+                Err(RunError::denied(
+                    "Provider credentials can only be used with the official API endpoint.",
+                ))
+            }
+        }
+        _ => Err(unavailable(
+            "This provider adapter is not enabled in this build.",
+        )),
+    }
+}
+
+pub fn open_provider(paths: &ProjectPaths, config: &Config, id: &str) -> Result<Adapter, RunError> {
+    let provider = config
+        .providers
+        .get(id)
+        .ok_or_else(|| unavailable("The provider is not configured."))?;
+    validate_provider(provider)?;
+    if config.execution.profile == Profile::LocalOnly && provider.kind != "ollama-isolated" {
+        return Err(strict_model_required());
+    }
+    match provider.kind.as_str() {
+        "ollama" => Ok(Adapter::Ollama(Ollama::new(
+            provider.endpoint.as_deref().unwrap_or(OLLAMA_ENDPOINT),
+        )?)),
+        "ollama-isolated" => {
+            let trusted = user_providers(paths)
+                .map_err(|_| RunError::invalid("invalid_config", "Could not load the user provider configuration."))?
+                .remove(id)
+                .filter(|entry| entry.kind == "ollama-isolated" && entry.image == provider.image)
+                .ok_or_else(|| RunError::denied("Pin the isolated model image in user configuration before using it in a project."))?;
+            validate_provider(&trusted)?;
+            let image = trusted.image.ok_or_else(strict_model_required)?;
+            Ok(Adapter::IsolatedOllama(IsolatedOllama::new(image)))
+        }
+        kind if is_api_provider(kind) => {
+            let trusted = trusted_api(paths, id, kind)?;
+            let key = credentials::get(
+                trusted
+                    .auth_ref
+                    .as_ref()
+                    .map_or(id, |reference| reference.identifier()),
+            )?;
+            match kind {
+                "openai-api" => Ok(Adapter::OpenAi(OpenAi::new(&key)?)),
+                _ => Ok(Adapter::Anthropic(Anthropic::new(&key)?)),
+            }
+        }
+        _ => Err(unavailable(
+            "This provider adapter is not enabled in this build.",
+        )),
+    }
+}
+
+fn strict_model_required() -> RunError {
+    RunError::denied("Strict local-only inference requires a user-pinned isolated Ollama runtime.")
+}
+
+fn trusted_api(paths: &ProjectPaths, id: &str, kind: &str) -> Result<Provider, RunError> {
+    let provider = user_providers(paths)
+        .map_err(|_| {
+            RunError::invalid(
+                "invalid_config",
+                "Could not load the user provider configuration.",
+            )
+        })?
+        .remove(id)
+        .filter(|provider| is_api_provider(kind) && provider.kind == kind)
+        .ok_or_else(|| {
+            RunError::denied(
+                "Register the API provider in user configuration before using it in a project.",
+            )
+        })?;
+    validate_provider(&provider)?;
+    Ok(provider)
+}
+
+pub fn credential_id(paths: &ProjectPaths, config: &Config, id: &str) -> Result<String, RunError> {
+    let kind = match config.providers.get(id) {
+        Some(provider) => provider.kind.as_str(),
+        None if matches!(id, "openai" | "anthropic") => return Ok(id.to_owned()),
+        None => {
+            return Err(RunError::denied(
+                "Register the API provider in user configuration before using it in a project.",
+            ));
+        }
+    };
+    let provider = trusted_api(paths, id, kind)?;
+    Ok(provider
+        .auth_ref
+        .as_ref()
+        .map_or(id, |reference| reference.identifier())
+        .to_owned())
+}
+
+#[derive(Serialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub provider: String,
+    pub capabilities: Capabilities,
+    pub policy: Option<ModelPolicy>,
+}
+
+pub fn show_model(
+    paths: &ProjectPaths,
+    config: &Config,
+    reference: &str,
+) -> Result<ModelInfo, RunError> {
+    let (id, model) = qualified(reference)?;
+    let adapter = open_provider(paths, config, id)?;
+    describe(paths, id, model, &adapter, INSPECTION_TIMEOUT)
+}
+
+pub fn discovered_models(
+    paths: &ProjectPaths,
+    config: &Config,
+    provider: &str,
+    capability: Option<&str>,
+) -> Result<Vec<ModelInfo>, RunError> {
+    let adapter = open_provider(paths, config, provider)?;
+    let trusted = adapter.api_policy(paths, provider)?;
+    let mut models = Vec::new();
+    let names: BTreeSet<_> = adapter.list(INSPECTION_TIMEOUT)?.into_iter().collect();
+    for model in names {
+        let reference = format!("{provider}/{model}");
+        if !is_model_ref(&reference) {
+            continue;
+        }
+        let policy = trusted
+            .as_ref()
+            .and_then(|provider| provider.models.iter().find(|policy| policy.id == model))
+            .cloned();
+        let capabilities = if let Some(policy) = &policy {
+            declared(policy)
+        } else if capability.is_some()
+            && matches!(adapter, Adapter::Ollama(_) | Adapter::IsolatedOllama(_))
+        {
+            adapter.model(&model, INSPECTION_TIMEOUT)?
+        } else {
+            Capabilities {
+                source: "unknown",
+                ..Capabilities::default()
+            }
+        };
+        if capability.is_none_or(|feature| capabilities.features.iter().any(|name| name == feature))
+        {
+            models.push(ModelInfo {
+                id: reference,
+                provider: provider.to_owned(),
+                capabilities,
+                policy,
+            });
+        }
+    }
+    Ok(models)
+}
+
+pub fn provider_model_count(
+    paths: &ProjectPaths,
+    config: &Config,
+    provider: &str,
+) -> Result<usize, RunError> {
+    Ok(open_provider(paths, config, provider)?
+        .list(INSPECTION_TIMEOUT)?
+        .len())
+}
+
+fn declared(policy: &ModelPolicy) -> Capabilities {
+    Capabilities {
+        features: if policy.structured_output {
+            vec!["completion".into(), "structured_output".into()]
+        } else {
+            vec![]
+        },
+        context_tokens: Some(policy.context_tokens),
+        source: "declared",
+    }
+}
+
+fn describe(
+    paths: &ProjectPaths,
+    provider: &str,
+    model: &str,
+    adapter: &Adapter,
+    timeout: Duration,
+) -> Result<ModelInfo, RunError> {
+    let mut capabilities = adapter.model(model, timeout)?;
+    let policy = adapter.api_policy(paths, provider)?.and_then(|provider| {
+        provider
+            .models
+            .into_iter()
+            .find(|policy| policy.id == model)
+    });
+    if let Some(policy) = &policy {
+        capabilities = declared(policy);
+    }
+    Ok(ModelInfo {
+        id: format!("{provider}/{model}"),
+        provider: provider.to_owned(),
+        capabilities,
+        policy,
+    })
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct RouteOptions {
+    pub position: Position,
+    pub allow_remote: bool,
+    pub approval: Option<Approval>,
+}
+
+pub(crate) struct ReadyRoute {
+    pub adapter: Adapter,
+    pub provider: String,
+    pub model: String,
+    pub reasoning: Option<String>,
+    pub policy: Option<ModelPolicy>,
+    pub output_tokens: u64,
+    pub rationale: &'static str,
+    pub skipped: usize,
+}
+
+pub(crate) struct Route<'a> {
+    pub profile: Profile,
+    pub position: Position,
+    pub references: Vec<String>,
+    pub automatic: bool,
+    pub reasoning: &'a str,
+    pub remote_allowed: bool,
+}
+
+impl<'a> Route<'a> {
+    pub(crate) fn new(config: &'a Config, options: RouteOptions) -> Result<Self, RunError> {
+        if config.execution.profile == Profile::LocalOnly
+            && !config
+                .providers
+                .values()
+                .any(|provider| provider.kind == "ollama-isolated")
+        {
+            return Err(strict_model_required());
+        }
+        if !config.providers.values().any(|provider| {
+            matches!(provider.kind.as_str(), "ollama" | "ollama-isolated")
+                || is_api_provider(&provider.kind)
+        }) {
+            return Err(unavailable(
+                "Configure an Ollama, OpenAI, or Anthropic provider before running a task.",
+            ));
+        }
+        let slot = options.position.slot(&config.slots);
+        let manual = config.execution.profile == Profile::Manual;
+        if manual && slot.model == "auto" {
+            return Err(invalid_model(
+                "Manual routing requires an explicit model in the selected slot.",
+            ));
+        }
+        let mut references = Vec::new();
+        if slot.model != "auto" {
+            references.push(slot.model.clone());
+        }
+        if !manual {
+            for fallback in &slot.fallback {
+                if !references.contains(fallback) {
+                    references.push(fallback.clone());
+                }
+            }
+        }
+        let reasoning = if !config.execution.reasoning.is_auto() {
+            config.execution.reasoning.name()
+        } else {
+            slot.reasoning
+                .as_ref()
+                .map_or("auto", |reasoning| reasoning.name())
+        };
+        let remote_allowed = options.allow_remote
+            && config.execution.profile != Profile::LocalOnly
+            && config.security.approval != Approval::Never
+            && options.approval != Some(Approval::Never);
+        let route = Self {
+            profile: config.execution.profile,
+            position: options.position,
+            references,
+            automatic: slot.model == "auto",
+            reasoning,
+            remote_allowed,
+        };
+        if let [reference] = route.references.as_slice()
+            && !route.automatic
+        {
+            let (id, _) = qualified(reference)?;
+            let provider = config
+                .providers
+                .get(id)
+                .ok_or_else(|| unavailable("The slot refers to an unregistered provider."))?;
+            route.validate_candidate(provider)?;
+        }
+        Ok(route)
+    }
+
+    fn validate_candidate(&self, provider: &Provider) -> Result<(), RunError> {
+        if self.profile == Profile::LocalOnly && provider.kind != "ollama-isolated" {
+            return Err(strict_model_required());
+        }
+        validate_provider(provider)?;
+        match provider.kind.as_str() {
+            "ollama" | "ollama-isolated" if self.reasoning != "auto" => {
+                Err(unsupported_reasoning())
+            }
+            kind if is_api_provider(kind) && !self.remote_allowed => Err(RunError::denied(
+                "Remote inference requires --allow-remote and an approval policy that permits it.",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn select(
+        &self,
+        paths: &ProjectPaths,
+        config: &Config,
+        budget: &RouteBudget,
+        progress: &impl Fn(&str),
+        remaining: impl Fn() -> Result<Duration, RunError>,
+    ) -> Result<ReadyRoute, RunError> {
+        let mut references = if self.automatic {
+            self.discover(paths, config, budget, &remaining)?
+                .into_iter()
+                .filter(|reference| !self.references.contains(reference))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        references.extend(self.references.iter().cloned());
+        let mut last = invalid_model("No eligible model was found for the selected slot.");
+        for (index, reference) in references.iter().enumerate() {
+            progress("Checking configured model");
+            match self.check(paths, config, reference, budget, &remaining) {
+                Ok(mut selected) => {
+                    selected.skipped = index;
+                    selected.rationale = if index > 0 {
+                        "eligible_fallback"
+                    } else if self.automatic {
+                        "profile_rank"
+                    } else {
+                        "slot_binding"
+                    };
+                    return Ok(selected);
+                }
+                Err(error) => last = error,
+            }
+        }
+        Err(last)
+    }
+
+    fn discover(
+        &self,
+        paths: &ProjectPaths,
+        config: &Config,
+        budget: &RouteBudget,
+        remaining: &impl Fn() -> Result<Duration, RunError>,
+    ) -> Result<Vec<String>, RunError> {
+        let mut candidates = Vec::new();
+        for (id, provider) in &config.providers {
+            if self.validate_candidate(provider).is_err()
+                || (is_api_provider(&provider.kind)
+                    && (budget.usd == 0.0 || budget.contains_secret))
+            {
+                continue;
+            }
+            let Ok(adapter) = open_provider(paths, config, id) else {
+                continue;
+            };
+            let Ok(models) = adapter.list(remaining()?.min(INSPECTION_TIMEOUT)) else {
+                continue;
+            };
+            let policies = adapter.api_policy(paths, id)?;
+            for model in models {
+                let reference = format!("{id}/{model}");
+                if !is_model_ref(&reference) {
+                    continue;
+                }
+                if let Some(policies) = &policies {
+                    if let Some(policy) = policies
+                        .models
+                        .iter()
+                        .find(|policy| policy.id == model && policy.structured_output)
+                    {
+                        candidates.push((
+                            reference,
+                            policy.estimated_cost(budget.input_tokens, budget.output_tokens),
+                            policy.context_tokens,
+                        ));
+                    }
+                } else {
+                    candidates.push((reference, 0.0, 0));
+                }
+            }
+        }
+        candidates.sort_by(|left, right| {
+            let cost = left.1.total_cmp(&right.1);
+            let context = right.2.cmp(&left.2);
+            let score = if self.profile == Profile::Performance {
+                context.then(cost)
+            } else {
+                cost.then(context)
+            };
+            score.then_with(|| left.0.cmp(&right.0))
+        });
+        Ok(candidates
+            .into_iter()
+            .map(|candidate| candidate.0)
+            .collect())
+    }
+
+    fn check(
+        &self,
+        paths: &ProjectPaths,
+        config: &Config,
+        reference: &str,
+        budget: &RouteBudget,
+        remaining: &impl Fn() -> Result<Duration, RunError>,
+    ) -> Result<ReadyRoute, RunError> {
+        let (id, model) = qualified(reference)?;
+        let provider = config
+            .providers
+            .get(id)
+            .ok_or_else(|| unavailable("The slot refers to an unregistered provider."))?;
+        self.validate_candidate(provider)?;
+        let mut policy = None;
+        if is_api_provider(&provider.kind) {
+            if budget.contains_secret {
+                return Err(RunError::denied(
+                    "The task appears to contain credentials and cannot be sent to a remote provider.",
+                ));
+            }
+            if budget.usd == 0.0 {
+                return Err(RunError::budget("The API spending ceiling is zero."));
+            }
+            let trusted = trusted_api(paths, id, &provider.kind)?;
+            policy = trusted
+                .models
+                .into_iter()
+                .find(|item| item.id == model && item.structured_output);
+            let declared = policy.as_ref().ok_or_else(|| invalid_model("The API model needs structured-output capabilities and rates in user configuration."))?;
+            if provider.kind == "anthropic-api"
+                && !matches!(
+                    self.reasoning,
+                    "auto" | "low" | "medium" | "high" | "xhigh" | "max"
+                )
+            {
+                return Err(unsupported_reasoning());
+            }
+            if self.reasoning != "auto"
+                && !declared
+                    .reasoning
+                    .iter()
+                    .any(|value| value.name() == self.reasoning)
+            {
+                return Err(unsupported_reasoning());
+            }
+            if declared.estimated_cost(budget.input_tokens, budget.output_tokens) > budget.usd {
+                return Err(RunError::budget(
+                    "The estimated API request would exceed the spending ceiling.",
+                ));
+            }
+        }
+        let adapter = open_provider(paths, config, id)?;
+        let capabilities = adapter.model(model, remaining()?.min(INSPECTION_TIMEOUT))?;
+        if matches!(adapter, Adapter::Anthropic(_))
+            && capabilities.source == "discovered"
+            && !capabilities
+                .features
+                .iter()
+                .any(|feature| feature == "structured_output")
+        {
+            return Err(invalid_model(
+                "The Anthropic model does not support structured output.",
+            ));
+        }
+        if matches!(adapter, Adapter::Ollama(_) | Adapter::IsolatedOllama(_))
+            && capabilities.source == "discovered"
+            && !capabilities
+                .features
+                .iter()
+                .any(|feature| feature == "completion")
+        {
+            return Err(invalid_model("The model does not support text completion."));
+        }
+        let declared_context = policy.as_ref().map(|metadata| metadata.context_tokens);
+        let observed_context = capabilities.context_tokens;
+        let context = declared_context
+            .zip(observed_context)
+            .map(|(declared, observed)| declared.min(observed))
+            .or(declared_context)
+            .or(observed_context);
+        let output_tokens = context.map_or(budget.output_tokens, |context| {
+            budget
+                .output_tokens
+                .min(context.saturating_sub(budget.input_tokens))
+        });
+        if output_tokens < 64 {
+            return Err(RunError::budget(
+                "The model context window is too small for this task.",
+            ));
+        }
+        Ok(ReadyRoute {
+            adapter,
+            provider: id.to_owned(),
+            model: model.to_owned(),
+            reasoning: (self.reasoning != "auto").then(|| self.reasoning.to_owned()),
+            policy,
+            output_tokens,
+            rationale: "slot_binding",
+            skipped: 0,
+        })
+    }
+}
+
+pub(crate) struct RouteBudget {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub usd: f64,
+    pub contains_secret: bool,
+}
+
+pub fn effort_output_limit(effort: Effort) -> u64 {
+    match effort {
+        Effort::Low => 512,
+        Effort::Auto | Effort::Medium => 1024,
+        Effort::High => 1536,
+        Effort::Max => 2048,
+    }
+}
+
+pub fn test_position(
+    paths: &ProjectPaths,
+    config: &Config,
+    options: RouteOptions,
+) -> Result<String, RunError> {
+    let budget = RouteBudget {
+        input_tokens: 256,
+        output_tokens: 64.min(config.budget.max_total_tokens.saturating_sub(256)),
+        usd: config.budget.max_api_cost_usd,
+        contains_secret: false,
+    };
+    let start = std::time::Instant::now();
+    let timeout =
+        Duration::from_secs(config.budget.max_wall_time_seconds).min(Duration::from_secs(15));
+    let route = Route::new(config, options)?.select(paths, config, &budget, &|_| {}, || {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            Err(RunError::budget("The model check reached its deadline."))
+        } else {
+            Ok(remaining)
+        }
+    })?;
+    Ok(format!("{}/{}", route.provider, route.model))
+}
+
+pub(crate) fn qualified(reference: &str) -> Result<(&str, &str), RunError> {
+    if !is_model_ref(reference) {
+        return Err(invalid_model("Use a provider-qualified model ID."));
+    }
+    reference
+        .split_once('/')
+        .ok_or_else(|| invalid_model("Use a provider-qualified model ID."))
+}
+
+fn invalid_model(message: &'static str) -> RunError {
+    RunError::new(3, "invalid_model", message)
+}
+
+fn unsupported_reasoning() -> RunError {
+    RunError::invalid(
+        "unsupported_reasoning",
+        "The selected model does not support the requested reasoning setting.",
+    )
+}
+
+fn unavailable(message: &'static str) -> RunError {
+    RunError::new(3, "provider_unavailable", message)
+}

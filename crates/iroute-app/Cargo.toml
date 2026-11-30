@@ -1,0 +1,43 @@
+[package]
+name = "iroute-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+coding = ["iroute-storage/coding", "dep:sha1", "dep:tree-sitter", "dep:tree-sitter-rust", "dep:tree-sitter-typescript", "dep:url"]
+
+[dependencies]
+dirs.workspace = true
+iroute-core.workspace = true
+iroute-providers.workspace = true
+iroute-storage.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+sha1 = { version = "0.10", optional = true }
+sha2.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+toml_edit = "0.23"
+tree-sitter = { version = "0.25.10", optional = true }
+tree-sitter-rust = { version = "0.24", optional = true }
+tree-sitter-typescript = { version = "0.23.2", optional = true }
+url = { workspace = true, optional = true }
+uuid.workspace = true
+zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["sync-secret-service", "vendored", "crypto-rust"] }
