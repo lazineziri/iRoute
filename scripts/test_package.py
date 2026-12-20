@@ -1,7 +1,13 @@
 import base64
 import csv
 import hashlib
+import json
 from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -163,6 +169,101 @@ class LoadBundleTests(PackageTestCase):
             checksums.write((other / release.CHECKSUMS).read_text())
         with self.assertRaisesRegex(ValueError, "exactly one archive"):
             package.load_bundle(bundle)
+
+
+HOST_TARGETS = {
+    ("darwin", "arm64"): "aarch64-apple-darwin",
+    ("darwin", "x86_64"): "x86_64-apple-darwin",
+    ("linux", "x86_64"): "x86_64-unknown-linux-gnu",
+    ("linux", "aarch64"): "aarch64-unknown-linux-gnu",
+}
+
+
+class NpmTests(PackageTestCase):
+    def npm_for(self, *targets, out="out"):
+        bundles = [
+            package.load_bundle(make_bundle(self.root / f"bundles-{out}", target))
+            for target in targets
+        ]
+        return package.build_npm(bundles, "readme", "license", "launcher", self.root / out)
+
+    def test_npm_package_layout_and_manifest(self):
+        tarball = self.npm_for("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+        self.assertEqual(tarball.name, "iroute-dev-cli-0.1.0.tgz")
+        with tarfile.open(tarball) as tar:
+            self.assertEqual(tar.getnames(), [
+                "package/LICENSE",
+                "package/README.md",
+                "package/bin/iroute.js",
+                "package/package.json",
+                "package/vendor/aarch64-apple-darwin/iroute",
+                "package/vendor/x86_64-unknown-linux-gnu/iroute",
+            ])
+            modes = {entry.name: entry.mode for entry in tar}
+            contents = {
+                name: tar.extractfile(name).read()
+                for name in modes if name != "package/package.json"
+            }
+            manifest = json.load(tar.extractfile("package/package.json"))
+        self.assertEqual(modes, {
+            "package/LICENSE": 0o644,
+            "package/README.md": 0o644,
+            "package/bin/iroute.js": 0o755,
+            "package/package.json": 0o644,
+            "package/vendor/aarch64-apple-darwin/iroute": 0o755,
+            "package/vendor/x86_64-unknown-linux-gnu/iroute": 0o755,
+        })
+        self.assertEqual(contents, {
+            "package/LICENSE": b"license",
+            "package/README.md": b"readme",
+            "package/bin/iroute.js": b"launcher",
+            "package/vendor/aarch64-apple-darwin/iroute": b"test binary",
+            "package/vendor/x86_64-unknown-linux-gnu/iroute": b"test binary",
+        })
+        self.assertEqual(manifest, {
+            "name": "@iroute-dev/cli",
+            "version": "0.1.0",
+            "description": "Local-first model orchestration CLI",
+            "license": "Apache-2.0",
+            "repository": {"type": "git", "url": "git+https://github.com/lazineziri/iRoute.git"},
+            "bin": {"iroute": "bin/iroute.js"},
+            "files": ["bin", "vendor", "README.md", "LICENSE"],
+            "os": ["darwin", "linux"],
+            "cpu": ["arm64", "x64"],
+            "engines": {"node": ">=18"},
+        })
+
+    def test_npm_package_is_deterministic(self):
+        self.assertEqual(
+            self.npm_for("aarch64-apple-darwin", out="a").read_bytes(),
+            self.npm_for("aarch64-apple-darwin", out="b").read_bytes(),
+        )
+
+    def test_npm_rejects_mixed_versions_and_duplicate_targets(self):
+        one = package.load_bundle(make_bundle(self.root / "1", "aarch64-apple-darwin"))
+        other = package.load_bundle(
+            make_bundle(self.root / "2", "x86_64-apple-darwin", version="0.1.1")
+        )
+        with self.assertRaisesRegex(ValueError, "Bundles must share one version"):
+            package.build_npm([one, other], "readme", "license", "launcher", self.root / "out")
+        with self.assertRaisesRegex(ValueError, "Duplicate target aarch64-apple-darwin"):
+            package.build_npm([one, one], "readme", "license", "launcher", self.root / "out")
+
+    def test_packed_launcher_starts_the_packed_binary(self):
+        target = HOST_TARGETS.get((sys.platform, platform.machine()))
+        if target is None or shutil.which("node") is None:
+            self.skipTest("needs Node.js on a supported host")
+        script = b"#!/bin/sh\necho started \"$1\"\nexit 3\n"
+        bundle = package.load_bundle(make_bundle(self.root, target, binary=script))
+        launcher = (Path(package.__file__).parent / "npm" / "iroute.js").read_text()
+        tarball = package.build_npm([bundle], "readme", "license", launcher, self.root / "out")
+        with tarfile.open(tarball) as tar:
+            tar.extractall(self.root / "installed", filter="data")
+        result = subprocess.run(
+            ["node", self.root / "installed" / "package" / "bin" / "iroute.js", "from npm"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual((result.stdout, result.returncode), ("started from npm\n", 3))
 
 
 if __name__ == "__main__":
