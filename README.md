@@ -1,4 +1,4 @@
-# iRoute 2.0
+# iRoute
 
 This Rust workspace implements verified reports, project-scoped report reuse, crash recovery, four-slot model routing, Git-backed review, approval-gated patches, sandboxed Cargo tests, and an interactive terminal session. The previous .NET baseline is available in Git history at `2509a89`.
 
