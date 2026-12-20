@@ -96,8 +96,10 @@ jobs:
             echo "Newest glibc symbol version: ${newest}"
             [[ "$(printf '%s\n' "GLIBC_2.28" "${newest}" | sort -V | tail -n 1)" == "GLIBC_2.28" ]]
           else
-            minimum="$(xcrun vtool -show-build "${RUNNER_TEMP}/iroute" \
-              | awk '$1 == "minos" || $1 == "version" {print $2; exit}')"
+            # Parsed from a variable, not a pipe: an early exit on the reading
+            # side of a pipe would fail the step under pipefail.
+            build="$(xcrun vtool -show-build "${RUNNER_TEMP}/iroute")"
+            minimum="$(awk '$1 == "minos" || $1 == "version" {print $2; exit}' <<< "${build}")"
             echo "Minimum macOS version: ${minimum}"
             [[ "${minimum}" == "${DEPLOYMENT_TARGET}" ]]
           fi
