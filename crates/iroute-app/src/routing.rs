@@ -115,22 +115,24 @@ pub fn validate_provider(provider: &Provider) -> Result<(), RunError> {
             }
             Ok(())
         }
-        kind if let Some(official) = canonical_api(kind) => {
-            if provider.endpoint.as_deref().is_none_or(|endpoint| {
-                endpoint
-                    .strip_prefix(official)
-                    .is_some_and(|path| matches!(path, "" | "/" | "/v1" | "/v1/"))
-            }) {
-                Ok(())
-            } else {
-                Err(RunError::denied(
-                    "Provider credentials can only be used with the official API endpoint.",
-                ))
+        kind => match canonical_api(kind) {
+            Some(official) => {
+                if provider.endpoint.as_deref().is_none_or(|endpoint| {
+                    endpoint
+                        .strip_prefix(official)
+                        .is_some_and(|path| matches!(path, "" | "/" | "/v1" | "/v1/"))
+                }) {
+                    Ok(())
+                } else {
+                    Err(RunError::denied(
+                        "Provider credentials can only be used with the official API endpoint.",
+                    ))
+                }
             }
-        }
-        _ => Err(unavailable(
-            "This provider adapter is not enabled in this build.",
-        )),
+            None => Err(unavailable(
+                "This provider adapter is not enabled in this build.",
+            )),
+        },
     }
 }
 
