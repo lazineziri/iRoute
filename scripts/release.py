@@ -22,7 +22,7 @@ CHECKSUMS = "SHA256SUMS"
 MANIFEST = "manifest.json"
 GUIDE = "RELEASE.md"
 FINGERPRINT = re.compile(r"[A-Fa-f0-9]{40}|[A-Fa-f0-9]{64}")
-ARCHIVE_NAME = r"(iroute-[a-zA-Z0-9.+-]+)\.tar\.gz"
+ARCHIVE_NAME = r"(iroute-[a-zA-Z0-9._+-]+)\.tar\.gz"
 
 
 def sha256(stream):
@@ -109,11 +109,27 @@ def verify_bundle(bundle, trusted_key=None):
     checksums = bundle / CHECKSUMS
     if trusted_key:
         verify_signature(checksums, trusted_key)
-    match = re.fullmatch(rf"([a-f0-9]{{64}})  {ARCHIVE_NAME}\n", checksums.read_text())
-    if not match:
+    text = checksums.read_text()
+    line = rf"([a-f0-9]{{64}})  {ARCHIVE_NAME}\n"
+    if not re.fullmatch(rf"(?:{line})+", text):
         raise ValueError("Invalid SHA256SUMS format")
-    expected_hash, name = match.groups()
-    archive = bundle / f"{name}.tar.gz"
+    listed = {}
+    for expected_hash, name in re.findall(line, text):
+        if name in listed:
+            raise ValueError("Invalid SHA256SUMS format")
+        listed[name] = expected_hash
+    archives = []
+    for name, expected_hash in sorted(listed.items()):
+        archive = bundle / f"{name}.tar.gz"
+        if archive.is_file():
+            verify_archive(archive, name, expected_hash)
+            archives.append(archive)
+    if not archives:
+        raise ValueError("No listed archive is present")
+    return archives
+
+
+def verify_archive(archive, name, expected_hash):
     if file_hash(archive) != expected_hash:
         raise ValueError("Archive checksum does not match SHA256SUMS")
     with tarfile.open(archive, "r:gz") as tar:
@@ -150,7 +166,6 @@ def verify_bundle(bundle, trusted_key=None):
         with tar.extractfile(entry) as stream:
             if entry.mode != 0o755 or manifest.get("binary_sha256") != sha256(stream):
                 raise ValueError("Binary mode or checksum does not match the release manifest")
-    return archive
 
 
 def cli_json(binary, *args, **kwargs):
@@ -257,7 +272,8 @@ def build_release(args):
                     ],
                     check=True,
                 )
-            verify_bundle(bundle, args.signing_key)
+            if verify_bundle(bundle, args.signing_key) != [archive]:
+                raise ValueError("Release bundle does not hold exactly the built archive")
             smoke_test(archive, executable, version, work)
             if destination.exists() or destination.is_symlink():
                 raise FileExistsError(f"Release bundle already exists at {destination}")
@@ -287,8 +303,8 @@ def main():
         if args.command == "build":
             build_release(args)
         else:
-            archive = verify_bundle(args.bundle.resolve(), args.trusted_key)
-            print(f"Verified {archive.name}" + (" with trusted signature" if args.trusted_key else ""))
+            for archive in verify_bundle(args.bundle.resolve(), args.trusted_key):
+                print(f"Verified {archive.name}" + (" with trusted signature" if args.trusted_key else ""))
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         sys.exit(f"release: {error}")
 
