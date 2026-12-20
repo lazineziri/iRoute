@@ -129,7 +129,9 @@ jobs:
         with:
           name: packages
           path: out
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      # Third-party actions that run with id-token: write are pinned to a
+      # commit. Dependabot proposes the updates.
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: out/wheels
           skip-existing: true
@@ -251,7 +253,7 @@ jobs:
       - name: Install the Rust toolchain
         if: steps.plan.outputs.crates != ''
         run: rustup toolchain install "${RUSTUP_TOOLCHAIN}" --profile minimal
-      - uses: rust-lang/crates-io-auth-action@v1
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         if: steps.plan.outputs.crates != ''
         id: auth
       - name: Publish the pending crates
