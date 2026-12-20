@@ -7,25 +7,43 @@ Prints one of:
   new-package   the registry does not know the package
 
 Any other answer from the registry is an error, so a release never mistakes
-an outage or a rate limit for "nothing published yet".
+an outage, a rate limit, or a redirect for "nothing published yet". Names and
+versions are checked before they become part of a URL.
 """
 
+import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
 USER_AGENT = "iroute-release-workflow"
-PACKAGE_URLS = {
-    "npm": lambda name: "https://registry.npmjs.org/" + name.replace("/", "%2F"),
-    "crates": lambda name: "https://crates.io/api/v1/crates/" + name,
+VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
+REGISTRIES = {
+    "npm": (
+        "https://registry.npmjs.org/",
+        re.compile(r"(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*"),
+    ),
+    "crates": (
+        "https://crates.io/api/v1/crates/",
+        re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*"),
+    ),
 }
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
 
 
 def fetch_status(url):
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with OPENER.open(request, timeout=30) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code
@@ -39,9 +57,14 @@ def exists(url, registry, fetch):
 
 
 def state(registry, name, version, fetch=fetch_status):
-    if registry not in PACKAGE_URLS:
+    if registry not in REGISTRIES:
         raise ValueError(f"Unknown registry {registry}")
-    package = PACKAGE_URLS[registry](name)
+    base, valid_name = REGISTRIES[registry]
+    if not valid_name.fullmatch(name):
+        raise ValueError(f"Invalid package name {name!r}")
+    if not VERSION.fullmatch(version):
+        raise ValueError(f"Invalid version {version!r}")
+    package = base + urllib.parse.quote(name, safe="@")
     if not exists(package, registry, fetch):
         return "new-package"
     if exists(f"{package}/{version}", registry, fetch):
