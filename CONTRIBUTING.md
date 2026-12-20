@@ -28,8 +28,8 @@ cargo test --workspace --locked
 Changes to the opt-in `coding` build, which targets macOS and Linux, also run:
 
 ```bash
-cargo clippy --locked -p iroute-cli --all-targets --features coding -- -D warnings
-cargo test --locked -p iroute-cli --features coding
+cargo clippy --locked -p iroute --all-targets --features coding -- -D warnings
+cargo test --locked -p iroute --features coding
 ```
 
 Changes to release packaging also run:
@@ -56,11 +56,12 @@ prior issue.
   Anthropic, and ChatGPT. It depends on no other workspace crate.
 - `iroute-app`: configuration loading, routing, execution, credentials,
   sandboxing, and the coding engine. It depends on the three crates above.
-- `iroute-cli`: the `iroute` binary, including the command grammar, terminal
-  interaction, and output. It depends on `iroute-app` and `iroute-core`.
+- `iroute`, in `crates/iroute-cli`: the `iroute` binary, including the command
+  grammar, terminal interaction, and output. It depends on `iroute-app` and
+  `iroute-core`.
 
 Keep provider HTTP protocols in `iroute-providers`, SQL in `iroute-storage`,
-and argument parsing and terminal concerns in `iroute-cli`. Organize by
+and argument parsing and terminal concerns in `crates/iroute-cli`. Organize by
 cohesive feature and split large responsibilities rather than hiding them in
 catch-all modules.
 

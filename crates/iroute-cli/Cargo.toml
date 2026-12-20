@@ -1,8 +1,12 @@
 [package]
-name = "iroute-cli"
+name = "iroute"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Local-first model orchestration CLI"
 default-run = "iroute"
 
 [[bin]]

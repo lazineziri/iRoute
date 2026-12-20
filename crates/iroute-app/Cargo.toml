@@ -3,6 +3,10 @@ name = "iroute-app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Internal application layer for the iroute CLI. No stability promise."
 
 [features]
 coding = ["iroute-storage/coding", "dep:sha1", "dep:tree-sitter", "dep:tree-sitter-rust", "dep:tree-sitter-typescript", "dep:url"]

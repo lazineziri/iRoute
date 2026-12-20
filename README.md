@@ -240,7 +240,7 @@ In an initialized project, iRoute saves the session's `/profile`, `/effort`, and
 
 The v0.2 repository index is available on macOS and Linux with the opt-in
 `coding` feature. From this Rust workspace, build it with
-`cargo build --locked --release -p iroute-cli --features coding`. Run that
+`cargo build --locked --release -p iroute --features coding`. Run that
 binary from a Git project folder or pass `--project <dir>`.
 
 ```console

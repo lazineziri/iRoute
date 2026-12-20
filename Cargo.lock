@@ -1126,6 +1126,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
+name = "iroute"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "iroute-app",
+ "iroute-core",
+ "jsonschema",
+ "rpassword",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "iroute-app"
 version = "0.1.0"
 dependencies = [
@@ -1150,22 +1166,6 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
-]
-
-[[package]]
-name = "iroute-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "iroute-app",
- "iroute-core",
- "jsonschema",
- "rpassword",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
 ]
 
 [[package]]

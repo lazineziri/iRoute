@@ -63,7 +63,7 @@ def build_binary(source, target_dir, target, executable, offline):
     ))
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     command = [
-        "cargo", "build", "--release", "--locked", "-p", "iroute-cli", "--bin", "iroute",
+        "cargo", "build", "--release", "--locked", "-p", "iroute", "--bin", "iroute",
         "--target", target, "--target-dir", str(target_dir),
     ]
     if offline:
