@@ -4,7 +4,8 @@ name: release
 # publishes that version. A manual run does the same for a tag that already
 # exists, so a release that failed partway can be finished from a corrected
 # workflow without moving the tag. Every publish job skips what its registry
-# already holds.
+# already holds. Jobs that hold publishing rights check out the verified tag
+# and nothing else.
 
 on:
   push:
@@ -63,9 +64,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          # The publish jobs run helper scripts from the ref this run started
-          # from. That ref is either the tag itself or, for a manual run, the
-          # default branch; a manual run from any other branch is refused.
+          # A manual run belongs on the default branch. This catches a run
+          # started from the wrong branch by mistake; it cannot stop someone who
+          # edits this file on their own branch, which is what the deployment
+          # branch rules on the publishing environments are for.
           if [[ "${EVENT}" != "push" && "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
             echo "Refusing to release: a manual run must start from ${DEFAULT_BRANCH}, not ${GITHUB_REF}." >&2
             exit 1
@@ -157,10 +159,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      # The registry check comes from the ref this run started from, so it can
-      # be corrected without moving the tag. The tarball comes from the tag.
+      # Both the registry check and the tarball come from the verified tag.
       - uses: actions/checkout@v7
         with:
+          ref: refs/tags/v${{ needs.check.outputs.version }}
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
@@ -219,16 +221,11 @@ jobs:
       contents: read
       id-token: write
     steps:
-      # cargo publishes from a working tree, so the tag is checked out as the
-      # source. The registry check comes from the ref this run started from.
+      # cargo publishes from a working tree: the verified tag, which also
+      # supplies the registry check.
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/v${{ needs.check.outputs.version }}
-          path: source
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          path: tools
           persist-credentials: false
       # One crate at a time, in dependency order, so a release that stopped
       # after some crates can finish the rest.
@@ -240,7 +237,7 @@ jobs:
           set -euo pipefail
           pending=()
           for crate in iroute-core iroute-storage iroute-providers iroute-app iroute; do
-            state="$(python3 tools/scripts/registry_state.py crates "${crate}" "${VERSION}")"
+            state="$(python3 scripts/registry_state.py crates "${crate}" "${VERSION}")"
             case "${state}" in
               published)
                 echo "${crate} ${VERSION} is already on crates.io."
@@ -268,7 +265,6 @@ jobs:
         id: auth
       - name: Publish the pending crates
         if: steps.plan.outputs.crates != ''
-        working-directory: source
         env:
           CRATES: ${{ steps.plan.outputs.crates }}
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
@@ -289,6 +285,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: refs/tags/v${{ needs.check.outputs.version }}
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:

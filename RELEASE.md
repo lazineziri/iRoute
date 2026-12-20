@@ -134,8 +134,10 @@ Keep the token out of the repository and its settings.
 
 The `pypi`, `npm`, and `crates` environments each require an approval before
 their job runs. Keep that rule: it is what stands between a pushed tag and a
-published package. Limiting each environment to the default branch and `v*`
-tags in its settings narrows it further.
+published package. Also set each environment's deployment branches and tags
+to the default branch and `v*` tags. Only that setting can stop a run started
+from another branch, because such a run uses that branch's copy of the
+workflow.
 
 ## Upgrade, roll back or uninstall
 
