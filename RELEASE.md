@@ -72,8 +72,11 @@ on every target, and then publishes to crates.io, npm, PyPI, and GitHub
 Releases. The tag must be annotated, carry a signature that GitHub verifies,
 sit on the default branch, and match the workspace version in `Cargo.toml`.
 
-1. Set the version in `Cargo.toml`, update `Cargo.lock` and `CHANGELOG.md`,
-   and merge that change into the default branch.
+1. Set the version in `Cargo.toml`: the workspace version and the four
+   internal dependency pins, which are exact (`=<version>`) because the
+   internal crates make no compatibility promise to each other. Update
+   `Cargo.lock` and `CHANGELOG.md`, and merge that change into the default
+   branch.
 2. Tag the merged commit and push the tag.
 
    ```console
@@ -81,33 +84,47 @@ sit on the default branch, and match the workspace version in `Cargo.toml`.
    git push origin v<version>
    ```
 
-3. Approve the `pypi`, `npm`, and `crates` deployments when the run asks.
-4. Check the GitHub release, then install from each registry.
+3. The run publishes the GitHub release first, with the four archives and
+   one `SHA256SUMS`. It then asks for the `pypi`, `npm`, and `crates`
+   deployments. Approve them.
+4. Install from each registry.
 
 A prerelease version such as `0.2.0-rc.1` publishes as `0.2.0rc1` on PyPI and
 under the `next` tag on npm.
 
 ### Finish a failed release
 
-A published version cannot be replaced, and the tag does not move. Correct
-the workflow on the default branch, then run the `release` workflow by hand
-from the default branch, with the version and the registry that still needs
-it, or `all`. A manual run from any other branch is refused. Each job
-skips what its registry already holds, so a rerun publishes only what is
-missing. `verify-only` repeats the tag checks, build, packaging, and install
-tests without publishing.
+A published version cannot be replaced, and the tag does not move.
+
+First use **Re-run failed jobs** on the original run. It publishes the files
+that run already built, so every registry gets the same bytes. Those files
+are kept for seven days.
+
+If the workflow itself needs a correction, or the files have expired, correct
+it on the default branch and run the `release` workflow by hand from the
+default branch, with the version and the registry that still needs it, or
+`all`. A manual run from any other branch is refused. This run builds again.
+Its files must match the `SHA256SUMS` on the GitHub release, or it stops
+before publishing anything; a build environment that has changed since the
+first run can cause that, and the way out is a new version. Each job skips
+what its registry already holds, so a rerun publishes only what is missing.
+`verify-only` repeats the tag checks, build, packaging, and install tests
+without publishing.
 
 ### First release of a new package
 
 crates.io requires the first version of a crate to be published by hand, and
 npm configures a trusted publisher on the settings page of a package that
-already exists. The first release therefore has three one-time steps. Later
+already exists. The first release therefore has these one-time steps. Later
 releases need none of them.
 
 1. **PyPI, before pushing the tag.** On the `iroute` project, add a trusted
    publisher with owner `lazineziri`, repository `iRoute`, workflow
-   `release.yml`, and environment `pypi`.
-2. **Push the tag** as described above. PyPI and the GitHub release are
+   `release.yml`, and environment `pypi`. Also yank `0.1.0a2` and `0.1.0a3`,
+   the retired Python client. While they are available, `pip install iroute`
+   falls back to them on a platform that has no wheel, instead of reporting
+   that there is nothing to install.
+2. **Push the tag** as described above. The GitHub release and PyPI are
    published. The npm and crates.io jobs end with a notice instead.
 3. **npm.** Download the `packages` artifact from that run and publish its
    tarball while signed in to npm.

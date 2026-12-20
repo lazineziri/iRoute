@@ -3,9 +3,14 @@ name: release
 # Pushing a signed tag v<version> builds, packages, install-tests and
 # publishes that version. A manual run does the same for a tag that already
 # exists, so a release that failed partway can be finished from a corrected
-# workflow without moving the tag. Every publish job skips what its registry
-# already holds. Jobs that hold publishing rights check out the verified tag
-# and nothing else.
+# workflow without moving the tag.
+#
+# The tag is verified once, by the check job, which hands every later job the
+# commit it verified. Jobs that hold publishing rights check out that commit
+# and nothing else. The GitHub release is published first and is the
+# reference: a later run for the same version must build the same files
+# before it may publish anything, and each publish job skips what its
+# registry already holds.
 
 on:
   push:
@@ -46,13 +51,13 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # Everything below is pinned to the tag, not to the ref this run started
-      # from. Values that a person or a tag name supplies reach the shell
-      # through the environment, never through template interpolation.
+      # Values that a person or a tag name supplies reach the shell through
+      # the environment, never through template interpolation.
       - name: Check the signed release tag
         id: tag
         env:
@@ -101,13 +106,14 @@ jobs:
             exit 1
           fi
 
+          commit="$(git rev-parse "${tag}^{commit}")"
           git fetch --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
-          if ! git merge-base --is-ancestor "${tag}^{commit}" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
+          if ! git merge-base --is-ancestor "${commit}" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
             echo "Refusing to release: v${version} is not on ${DEFAULT_BRANCH}." >&2
             exit 1
           fi
 
-          workspace_version="$(git show "${tag}:Cargo.toml" | python3 -c '
+          workspace_version="$(git show "${commit}:Cargo.toml" | python3 -c '
           import sys, tomllib
           print(tomllib.loads(sys.stdin.read())["workspace"]["package"]["version"])
           ')"
@@ -116,19 +122,94 @@ jobs:
             exit 1
           fi
 
-          echo "Releasing v${version} at $(git rev-parse "${tag}^{commit}")"
+          echo "Releasing v${version} at ${commit}"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
 
   package:
     name: package
     needs: check
     uses: ./.github/workflows/package.yml
     with:
-      ref: refs/tags/v${{ needs.check.outputs.version }}
+      ref: ${{ needs.check.outputs.commit }}
+
+  github-release:
+    name: publish the GitHub release
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundle-*
+          path: bundles
+          merge-multiple: true
+      - name: Assemble and verify the release files
+        run: |
+          set -euo pipefail
+          mkdir release
+          cp bundles/*/*.tar.gz release/
+          cat bundles/*/SHA256SUMS | sort -k 2 > release/SHA256SUMS
+          [[ "$(find release -name '*.tar.gz' | wc -l)" -eq 4 ]]
+          python3 scripts/release.py verify release
+      # SHA256SUMS is uploaded last, so its presence means the release is
+      # complete. A complete release is never replaced: this run must have
+      # built the same files, or it stops before anything is published.
+      - name: Compare with the published release, or publish it
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+          PUBLISH: ${{ github.event_name == 'push' || inputs.registry != 'verify-only' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+
+          current="$(gh api "repos/${GITHUB_REPOSITORY}/commits/tags/${tag}" --jq '.sha')"
+          if [[ "${current}" != "${COMMIT}" ]]; then
+            echo "Refusing to release: ${tag} now names ${current}, not the verified ${COMMIT}." >&2
+            exit 1
+          fi
+
+          if assets="$(gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"; then
+            if grep -qx 'SHA256SUMS' <<< "${assets}"; then
+              mkdir published
+              gh release download "${tag}" --repo "${GITHUB_REPOSITORY}" --pattern SHA256SUMS --dir published
+              if ! cmp -s published/SHA256SUMS release/SHA256SUMS; then
+                echo "Refusing to continue: this build differs from the files already published for ${tag}." >&2
+                echo "Re-run the failed jobs of the original run, or release a new version." >&2
+                diff published/SHA256SUMS release/SHA256SUMS >&2 || true
+                exit 1
+              fi
+              echo "This build matches the published release for ${tag}."
+              exit 0
+            fi
+            echo "The release for ${tag} exists without SHA256SUMS: an earlier upload did not finish."
+          elif [[ "${PUBLISH}" == "true" ]]; then
+            flags=(--verify-tag --title "iRoute ${VERSION}")
+            flags+=(--notes "See CHANGELOG.md for what changed and RELEASE.md for how to verify and install a bundle.")
+            if [[ "${VERSION}" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "${tag}" --repo "${GITHUB_REPOSITORY}" "${flags[@]}"
+          fi
+
+          if [[ "${PUBLISH}" != "true" ]]; then
+            echo "verify-only: nothing is uploaded."
+            exit 0
+          fi
+          gh release upload "${tag}" --repo "${GITHUB_REPOSITORY}" --clobber release/*.tar.gz
+          gh release upload "${tag}" --repo "${GITHUB_REPOSITORY}" --clobber release/SHA256SUMS
 
   publish-pypi:
     name: publish to PyPI
-    needs: [check, package]
+    needs: [check, package, github-release]
     if: github.event_name == 'push' || inputs.registry == 'all' || inputs.registry == 'pypi'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -150,7 +231,7 @@ jobs:
 
   publish-npm:
     name: publish to npm
-    needs: [check, package]
+    needs: [check, package, github-release]
     if: github.event_name == 'push' || inputs.registry == 'all' || inputs.registry == 'npm'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -159,10 +240,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      # Both the registry check and the tarball come from the verified tag.
+      # Both the registry check and the tarball come from the verified commit.
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/v${{ needs.check.outputs.version }}
+          ref: ${{ needs.check.outputs.commit }}
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
@@ -212,7 +293,7 @@ jobs:
 
   publish-crates:
     name: publish to crates.io
-    needs: [check, package]
+    needs: [check, package, github-release]
     if: github.event_name == 'push' || inputs.registry == 'all' || inputs.registry == 'crates'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -221,11 +302,11 @@ jobs:
       contents: read
       id-token: write
     steps:
-      # cargo publishes from a working tree: the verified tag, which also
+      # cargo publishes from a working tree: the verified commit, which also
       # supplies the registry check.
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/v${{ needs.check.outputs.version }}
+          ref: ${{ needs.check.outputs.commit }}
           persist-credentials: false
       # One crate at a time, in dependency order, so a release that stopped
       # after some crates can finish the rest.
@@ -273,47 +354,3 @@ jobs:
           for crate in ${CRATES}; do
             cargo publish -p "${crate}" --locked
           done
-
-  github-release:
-    name: publish the GitHub release
-    needs: [check, package]
-    if: github.event_name == 'push' || inputs.registry == 'all'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: refs/tags/v${{ needs.check.outputs.version }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: bundle-*
-          path: bundles
-          merge-multiple: true
-      - name: Assemble and verify the release files
-        run: |
-          set -euo pipefail
-          mkdir release
-          cp bundles/*/*.tar.gz release/
-          cat bundles/*/SHA256SUMS | sort -k 2 > release/SHA256SUMS
-          [[ "$(find release -name '*.tar.gz' | wc -l)" -eq 4 ]]
-          python3 scripts/release.py verify release
-      - name: Create the release if needed and upload the files
-        env:
-          VERSION: ${{ needs.check.outputs.version }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag="v${VERSION}"
-          if ! gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            flags=(--verify-tag --title "iRoute ${VERSION}")
-            flags+=(--notes "See CHANGELOG.md for what changed and RELEASE.md for how to verify and install a bundle.")
-            if [[ "${VERSION}" == *-* ]]; then
-              flags+=(--prerelease)
-            fi
-            gh release create "${tag}" --repo "${GITHUB_REPOSITORY}" "${flags[@]}"
-          fi
-          gh release upload "${tag}" --repo "${GITHUB_REPOSITORY}" --clobber \
-            release/*.tar.gz release/SHA256SUMS

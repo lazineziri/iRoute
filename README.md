@@ -12,7 +12,7 @@ pip install iroute
 cargo install iroute
 ```
 
-The npm and pip packages contain a prebuilt binary for macOS (Apple silicon and Intel) and Linux (x86-64 and ARM64, glibc 2.28 or newer). `cargo install` builds from source with Rust 1.89 or newer. Then run `iroute` in a project folder.
+The npm and pip packages contain a prebuilt binary for macOS (Apple silicon and Intel) and Linux (x86-64 and ARM64, glibc 2.28 or newer). `cargo install` builds from source with Rust 1.89 or newer; add `--locked` to build with the dependency versions the release was tested with. Then run `iroute` in a project folder.
 
 These packages are published with each tagged release, starting with 0.1.0. Until that release exists, build from source as described below.
 
