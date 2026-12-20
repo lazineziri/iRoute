@@ -91,7 +91,8 @@ under the `next` tag on npm.
 
 A published version cannot be replaced, and the tag does not move. Correct
 the workflow on the default branch, then run the `release` workflow by hand
-with the version and the registry that still needs it, or `all`. Each job
+from the default branch, with the version and the registry that still needs
+it, or `all`. A manual run from any other branch is refused. Each job
 skips what its registry already holds, so a rerun publishes only what is
 missing. `verify-only` repeats the tag checks, build, packaging, and install
 tests without publishing.
@@ -130,6 +131,11 @@ releases need none of them.
    repository, and workflow, and environment `crates`. Then revoke the token.
 
 Keep the token out of the repository and its settings.
+
+The `pypi`, `npm`, and `crates` environments each require an approval before
+their job runs. Keep that rule: it is what stands between a pushed tag and a
+published package. Limiting each environment to the default branch and `v*`
+tags in its settings narrows it further.
 
 ## Upgrade, roll back or uninstall
 

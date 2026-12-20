@@ -26,7 +26,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  # One key per version whichever way the run started, so a tag push and a
+  # manual run for the same version never publish at the same time.
+  group: release-${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.version) }}
   cancel-in-progress: false
 
 defaults:
@@ -60,6 +62,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+
+          # The publish jobs run helper scripts from the ref this run started
+          # from. That ref is either the tag itself or, for a manual run, the
+          # default branch; a manual run from any other branch is refused.
+          if [[ "${EVENT}" != "push" && "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            echo "Refusing to release: a manual run must start from ${DEFAULT_BRANCH}, not ${GITHUB_REF}." >&2
+            exit 1
+          fi
 
           if [[ "${EVENT}" == "push" ]]; then
             version="${REF_NAME#v}"
