@@ -64,6 +64,73 @@ Open a terminal in an existing project folder and run `iroute init` followed
 by `iroute setup --check`. For an initialized project, run the setup check
 directly.
 
+## Publish a release
+
+A release is one signed tag. The `release` workflow builds a bundle for each
+supported target, wraps the bundles for npm and PyPI, installs both packages
+on every target, and then publishes to crates.io, npm, PyPI, and GitHub
+Releases. The tag must be annotated, carry a signature that GitHub verifies,
+sit on the default branch, and match the workspace version in `Cargo.toml`.
+
+1. Set the version in `Cargo.toml`, update `Cargo.lock` and `CHANGELOG.md`,
+   and merge that change into the default branch.
+2. Tag the merged commit and push the tag.
+
+   ```console
+   git tag -s v<version> -m "iRoute <version>"
+   git push origin v<version>
+   ```
+
+3. Approve the `pypi`, `npm`, and `crates` deployments when the run asks.
+4. Check the GitHub release, then install from each registry.
+
+A prerelease version such as `0.2.0-rc.1` publishes as `0.2.0rc1` on PyPI and
+under the `next` tag on npm.
+
+### Finish a failed release
+
+A published version cannot be replaced, and the tag does not move. Correct
+the workflow on the default branch, then run the `release` workflow by hand
+with the version and the registry that still needs it, or `all`. Each job
+skips what its registry already holds, so a rerun publishes only what is
+missing. `verify-only` repeats the tag checks, build, packaging, and install
+tests without publishing.
+
+### First release of a new package
+
+crates.io requires the first version of a crate to be published by hand, and
+npm configures a trusted publisher on the settings page of a package that
+already exists. The first release therefore has three one-time steps. Later
+releases need none of them.
+
+1. **PyPI, before pushing the tag.** On the `iroute` project, add a trusted
+   publisher with owner `lazineziri`, repository `iRoute`, workflow
+   `release.yml`, and environment `pypi`.
+2. **Push the tag** as described above. PyPI and the GitHub release are
+   published. The npm and crates.io jobs end with a notice instead.
+3. **npm.** Download the `packages` artifact from that run and publish its
+   tarball while signed in to npm.
+
+   ```console
+   npm publish iroute-dev-cli-<version>.tgz --access public
+   ```
+
+   On the package's settings page, add a trusted publisher with the same
+   owner, repository, and workflow, and environment `npm`.
+4. **crates.io.** Create a token that may publish new crates and expires
+   within a day. From a clean checkout of the tag, with the token in the
+   `CARGO_REGISTRY_TOKEN` environment variable of your own shell:
+
+   ```console
+   docker run --rm -e CARGO_REGISTRY_TOKEN -v "$PWD":/work -w /work rust:1.100.0 cargo publish --workspace --locked
+   ```
+
+   Add a trusted publisher to each of `iroute-core`, `iroute-storage`,
+   `iroute-providers`, `iroute-app`, and `iroute`, with the same owner,
+   repository, and workflow, and environment `crates`. Then revoke the token.
+
+Keep the token out of the repository and its settings.
+
 ## Upgrade, roll back or uninstall
 
 1. Finish active runs and close iRoute sessions. Back up the current binary

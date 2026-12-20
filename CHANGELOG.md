@@ -14,6 +14,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- One-command installs: `npm install -g @iroute-dev/cli`, `pip install iroute`,
+  and `cargo install iroute`. The npm and pip packages carry a prebuilt binary
+  for macOS (Apple silicon and Intel) and Linux (x86-64 and ARM64, glibc 2.28
+  or newer).
 - Verified reports, project-scoped report reuse, crash recovery, four-slot
   model routing, Git-backed review, approval-gated patches, sandboxed Cargo
   tests, and an interactive terminal session.

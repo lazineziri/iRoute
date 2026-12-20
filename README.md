@@ -4,6 +4,18 @@ This Rust workspace implements verified reports, project-scoped report reuse, cr
 
 The [v0.2 roadmap](ROADMAP.md) orders the future Coding Intelligence work and records the acceptance checks for each ticket.
 
+## Install
+
+```console
+npm install -g @iroute-dev/cli
+pip install iroute
+cargo install iroute
+```
+
+The npm and pip packages contain a prebuilt binary for macOS (Apple silicon and Intel) and Linux (x86-64 and ARM64, glibc 2.28 or newer). `cargo install` builds from source with Rust 1.89 or newer. Then run `iroute` in a project folder.
+
+These packages are published with each tagged release, starting with 0.1.0. Until that release exists, build from source as described below.
+
 ## Build and run
 
 Use Rust 1.89 or newer. Build the `iroute` binary from the repository root.

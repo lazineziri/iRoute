@@ -36,6 +36,7 @@ Changes to release packaging also run:
 
 ```bash
 python3 -m unittest discover -s scripts
+node --test scripts/npm/iroute.test.js
 ```
 
 The tests use temporary projects and loopback HTTP fixtures. They also

@@ -1,0 +1,310 @@
+name: release
+
+# Pushing a signed tag v<version> builds, packages, install-tests and
+# publishes that version. A manual run does the same for a tag that already
+# exists, so a release that failed partway can be finished from a corrected
+# workflow without moving the tag. Every publish job skips what its registry
+# already holds.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without the v prefix. Its signed tag must already exist.
+        required: true
+        type: string
+      registry:
+        description: What to publish
+        required: true
+        type: choice
+        default: verify-only
+        options: [verify-only, all, crates, npm, pypi]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RUSTUP_TOOLCHAIN: '1.100.0'
+
+jobs:
+  check:
+    name: check the release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Everything below is pinned to the tag, not to the ref this run started
+      # from. Values that a person or a tag name supplies reach the shell
+      # through the environment, never through template interpolation.
+      - name: Check the signed release tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${EVENT}" == "push" ]]; then
+            version="${REF_NAME#v}"
+          else
+            version="${INPUT_VERSION}"
+          fi
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            echo "Refusing to release ${version}: expected X.Y.Z or X.Y.Z-(alpha|beta|rc).N." >&2
+            exit 1
+          fi
+
+          tag="refs/tags/v${version}"
+          # actions/checkout can leave an annotated tag pointing straight at its
+          # commit; fetch the tag object itself before judging it.
+          if ! git fetch --quiet --force origin "+${tag}:${tag}"; then
+            echo "Refusing to release: tag v${version} does not exist." >&2
+            exit 1
+          fi
+          if [[ "$(git cat-file -t "${tag}")" != "tag" ]]; then
+            echo "Refusing to release: v${version} is lightweight, not an annotated release tag." >&2
+            exit 1
+          fi
+          verified="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/$(git rev-parse "${tag}")" \
+            --jq '.verification.verified')"
+          if [[ "${verified}" != "true" ]]; then
+            echo "Refusing to release: the signature on v${version} is not verified by GitHub." >&2
+            exit 1
+          fi
+
+          git fetch --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
+          if ! git merge-base --is-ancestor "${tag}^{commit}" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
+            echo "Refusing to release: v${version} is not on ${DEFAULT_BRANCH}." >&2
+            exit 1
+          fi
+
+          workspace_version="$(git show "${tag}:Cargo.toml" | python3 -c '
+          import sys, tomllib
+          print(tomllib.loads(sys.stdin.read())["workspace"]["package"]["version"])
+          ')"
+          if [[ "${workspace_version}" != "${version}" ]]; then
+            echo "Refusing to release: the tag says ${version}, Cargo.toml says ${workspace_version}." >&2
+            exit 1
+          fi
+
+          echo "Releasing v${version} at $(git rev-parse "${tag}^{commit}")"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+  package:
+    name: package
+    needs: check
+    uses: ./.github/workflows/package.yml
+    with:
+      ref: refs/tags/v${{ needs.check.outputs.version }}
+
+  publish-pypi:
+    name: publish to PyPI
+    needs: [check, package]
+    if: github.event_name == 'push' || inputs.registry == 'all' || inputs.registry == 'pypi'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: out
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: out/wheels
+          skip-existing: true
+
+  publish-npm:
+    name: publish to npm
+    needs: [check, package]
+    if: github.event_name == 'push' || inputs.registry == 'all' || inputs.registry == 'npm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # The registry check comes from the ref this run started from, so it can
+      # be corrected without moving the tag. The tarball comes from the tag.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: out
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Publish the package unless npm already has it
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          required="11.5.1"
+          current="$(npm --version)"
+          if [[ "$(printf '%s\n' "${required}" "${current}" | sort -V | sed -n '1p')" != "${required}" ]]; then
+            echo "npm ${current} is older than ${required}, which trusted publishing needs." >&2
+            exit 1
+          fi
+
+          state="$(python3 scripts/registry_state.py npm @iroute-dev/cli "${VERSION}")"
+          case "${state}" in
+            published)
+              echo "::notice::@iroute-dev/cli ${VERSION} is already on npm. Nothing to publish."
+              exit 0
+              ;;
+            new-package)
+              echo "::notice::@iroute-dev/cli is not on npm yet. Publish the tarball from this run by hand once; see 'First release of a new package' in RELEASE.md."
+              exit 0
+              ;;
+            new-version)
+              ;;
+            *)
+              echo "Unexpected registry state: ${state}" >&2
+              exit 1
+              ;;
+          esac
+
+          dist_tag="latest"
+          if [[ "${VERSION}" == *-* ]]; then
+            dist_tag="next"
+          fi
+          npm publish out/npm/*.tgz --access public --tag "${dist_tag}"
+
+  publish-crates:
+    name: publish to crates.io
+    needs: [check, package]
+    if: github.event_name == 'push' || inputs.registry == 'all' || inputs.registry == 'crates'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: crates
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # cargo publishes from a working tree, so the tag is checked out as the
+      # source. The registry check comes from the ref this run started from.
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ needs.check.outputs.version }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: tools
+          persist-credentials: false
+      # One crate at a time, in dependency order, so a release that stopped
+      # after some crates can finish the rest.
+      - name: Decide which crates still need publishing
+        id: plan
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          pending=()
+          for crate in iroute-core iroute-storage iroute-providers iroute-app iroute; do
+            state="$(python3 tools/scripts/registry_state.py crates "${crate}" "${VERSION}")"
+            case "${state}" in
+              published)
+                echo "${crate} ${VERSION} is already on crates.io."
+                ;;
+              new-version)
+                pending+=("${crate}")
+                ;;
+              new-package)
+                echo "::notice::${crate} is not on crates.io yet. Publish the crates by hand once; see 'First release of a new package' in RELEASE.md."
+                pending=()
+                break
+                ;;
+              *)
+                echo "Unexpected registry state for ${crate}: ${state}" >&2
+                exit 1
+                ;;
+            esac
+          done
+          echo "crates=${pending[*]}" >> "${GITHUB_OUTPUT}"
+      - name: Install the Rust toolchain
+        if: steps.plan.outputs.crates != ''
+        run: rustup toolchain install "${RUSTUP_TOOLCHAIN}" --profile minimal
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: steps.plan.outputs.crates != ''
+        id: auth
+      - name: Publish the pending crates
+        if: steps.plan.outputs.crates != ''
+        working-directory: source
+        env:
+          CRATES: ${{ steps.plan.outputs.crates }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          set -euo pipefail
+          for crate in ${CRATES}; do
+            cargo publish -p "${crate}" --locked
+          done
+
+  github-release:
+    name: publish the GitHub release
+    needs: [check, package]
+    if: github.event_name == 'push' || inputs.registry == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundle-*
+          path: bundles
+          merge-multiple: true
+      - name: Assemble and verify the release files
+        run: |
+          set -euo pipefail
+          mkdir release
+          cp bundles/*/*.tar.gz release/
+          cat bundles/*/SHA256SUMS | sort -k 2 > release/SHA256SUMS
+          [[ "$(find release -name '*.tar.gz' | wc -l)" -eq 4 ]]
+          python3 scripts/release.py verify release
+      - name: Create the release if needed and upload the files
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if ! gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            flags=(--verify-tag --title "iRoute ${VERSION}")
+            flags+=(--notes "See CHANGELOG.md for what changed and RELEASE.md for how to verify and install a bundle.")
+            if [[ "${VERSION}" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "${tag}" --repo "${GITHUB_REPOSITORY}" "${flags[@]}"
+          fi
+          gh release upload "${tag}" --repo "${GITHUB_REPOSITORY}" --clobber \
+            release/*.tar.gz release/SHA256SUMS
