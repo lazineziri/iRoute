@@ -22,6 +22,7 @@ clap.workspace = true
 iroute-app.workspace = true
 iroute-core.workspace = true
 rpassword = "7"
+rustyline = { version = "18", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

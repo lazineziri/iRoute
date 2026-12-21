@@ -19,7 +19,10 @@ use crate::{
         GraphFormat, Models, Permissions, Sessions, Slots, Tasks, parse_effort, parse_profile,
         parse_reasoning,
     },
-    history_commands, json_value, model_commands, patch_approval, patch_preview_response,
+    history_commands, json_value,
+    line_input::{LineInput, Typed},
+    model_commands, patch_approval, patch_preview_response,
+    progress::ProgressLine,
     render::{self, Style},
     resume_selection, setup_commands, styled_report, terminal_confirmation,
 };
@@ -28,12 +31,12 @@ pub fn open(
     paths: &ProjectPaths,
     load: impl Fn(ExecutionOverrides) -> Result<EffectiveConfig, Failure>,
     non_interactive: bool,
-    progress: impl Fn(&str),
+    line: &ProgressLine,
     style: Style,
     start: StartSession<'_>,
 ) -> Result<Response, Failure> {
     let stdin = io::stdin();
-    let mut stdout = io::stdout();
+    let stdout = io::stdout();
     if non_interactive || !stdin.is_terminal() || !stdout.is_terminal() {
         return Err(Failure::invalid_arguments(
             "An interactive terminal is required. Run 'iroute help' for subcommands.",
@@ -71,20 +74,13 @@ pub fn open(
         }
     }
     write_line("Enter a goal or /help.")?;
-    let mut buffer = String::new();
-    loop {
-        write!(stdout, "{}", render::prompt(style))
-            .and_then(|()| io::stdout().flush())
-            .map_err(terminal_error)?;
-        buffer.clear();
-        if stdin.read_line(&mut buffer).map_err(terminal_error)? == 0 {
-            break;
-        }
-        let line = buffer.trim();
-        if line.is_empty() {
+    let mut input = LineInput::new(style)?;
+    while let Typed::Line(entered) = input.read()? {
+        let typed = entered.trim();
+        if typed.is_empty() {
             continue;
         }
-        let (command, argument) = split_command(line);
+        let (command, argument) = split_command(typed);
         if matches!(command, "/exit" | "/quit") {
             break;
         }
@@ -93,7 +89,7 @@ pub fn open(
             Turn {
                 paths,
                 load: &load,
-                progress: &progress,
+                line,
                 style,
                 command,
                 argument,
@@ -115,6 +111,7 @@ pub fn open(
                 }
             }
         }
+        line.finish(result.is_ok());
         match result {
             Ok(response) => write_styled(&shown(&response))?,
             Err(error) => report_failure(style, error),
@@ -131,7 +128,7 @@ pub fn manage(
     paths: &ProjectPaths,
     load: impl Fn(ExecutionOverrides) -> Result<EffectiveConfig, Failure>,
     non_interactive: bool,
-    progress: impl Fn(&str),
+    line: &ProgressLine,
     style: Style,
 ) -> Result<Response, Failure> {
     match command {
@@ -176,7 +173,7 @@ pub fn manage(
             paths,
             load,
             non_interactive,
-            progress,
+            line,
             style,
             StartSession::Resume(session_id.as_deref()),
         ),
@@ -226,28 +223,30 @@ struct SessionSettings<'a, F> {
 }
 
 /// What one line typed in the session needs besides the session's settings.
-struct Turn<'a, L, P> {
+struct Turn<'a, L> {
     paths: &'a ProjectPaths,
     load: &'a L,
-    progress: &'a P,
+    line: &'a ProgressLine,
     style: Style,
     command: &'a str,
     argument: &'a str,
 }
 
 fn handle(
-    turn: Turn<'_, impl Fn(ExecutionOverrides) -> Result<EffectiveConfig, Failure>, impl Fn(&str)>,
+    turn: Turn<'_, impl Fn(ExecutionOverrides) -> Result<EffectiveConfig, Failure>>,
     config: &mut EffectiveConfig,
     overrides: &mut ExecutionOverrides,
 ) -> Result<Response, Failure> {
     let Turn {
         paths,
         load,
-        progress,
+        line,
         style,
         command,
         argument,
     } = turn;
+    let progress = &|message: &str| line.report(message);
+    let route_shown = line.is_shown();
     match command {
         "/help" => Ok(Response::new(json!({}), render::help(Style::PLAIN))
             .styled(style, || render::help(style))),
@@ -312,7 +311,7 @@ fn handle(
                 },
                 progress,
             )?;
-            styled_report(result, style)
+            styled_report(result, style, route_shown)
         }
         "/context" => crate::repository_preview_response(execution::preview_repository(
             paths,
@@ -343,6 +342,7 @@ fn handle(
             styled_report(
                 execution::resume(paths, &config.config, &run_id, false, progress)?,
                 style,
+                route_shown,
             )
         }
         "" => styled_report(
@@ -364,6 +364,7 @@ fn handle(
                 progress,
             )?,
             style,
+            route_shown,
         ),
         _ => Err(Failure::invalid_arguments(
             "Unknown session command. Use /help.",

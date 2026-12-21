@@ -8,6 +8,8 @@
 //! State is never carried by colour or by a symbol alone: every mark has a
 //! word beside it, and without Unicode the marks are ASCII.
 
+use std::path::Path;
+
 use anstyle::{AnsiColor, Style as Ansi};
 use iroute_app::{
     classify::effort_name,
@@ -57,7 +59,7 @@ pub struct Style {
 }
 
 #[derive(Clone, Copy)]
-enum Role {
+pub(crate) enum Role {
     Success,
     Warning,
     Failure,
@@ -100,7 +102,7 @@ impl Style {
         }
     }
 
-    fn paint(self, role: Role, text: &str) -> String {
+    pub(crate) fn paint(self, role: Role, text: &str) -> String {
         if !self.color {
             return text.to_owned();
         }
@@ -115,15 +117,15 @@ impl Style {
         format!("{}{text}{}", ansi.render(), ansi.render_reset())
     }
 
-    fn dot(self) -> &'static str {
+    pub(crate) fn dot(self) -> &'static str {
         if self.unicode { "\u{b7}" } else { "-" }
     }
 
-    fn arrow(self) -> &'static str {
+    pub(crate) fn arrow(self) -> &'static str {
         if self.unicode { "\u{2192}" } else { "->" }
     }
 
-    fn ok(self) -> String {
+    pub(crate) fn ok(self) -> String {
         self.paint(Role::Success, if self.unicode { "\u{2713}" } else { "ok" })
     }
 
@@ -305,6 +307,39 @@ pub fn route_lines(style: Style, route: &TaskRouteRecord, same_model: bool) -> S
         }
     }
     text
+}
+
+/// A path as shown to someone working in `base`: from there when it is
+/// inside, in full otherwise.
+pub fn relative(path: &Path, base: &Path) -> String {
+    match path.strip_prefix(base) {
+        Ok(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
+        _ => path.display().to_string(),
+    }
+}
+
+/// What a result says about its route. Live progress shows the task and the
+/// route before the run starts, so after it only the check is left to say:
+/// which slot did it, and whether it was the model that wrote the draft.
+pub fn result_route(
+    style: Style,
+    route: &TaskRouteRecord,
+    same_model: bool,
+    already_shown: bool,
+) -> Option<String> {
+    if !already_shown {
+        return Some(route_lines(style, route, same_model));
+    }
+    let slot = route.checked_by.as_ref()?;
+    let mut text = format!(
+        "{}  {}",
+        style.paint(Role::Dim, "Check"),
+        terminal_text(slot)
+    );
+    if same_model {
+        text.push_str(" (same model)");
+    }
+    Some(text)
 }
 
 /// Why a goal typed in the session could not run, or `None` when it could.
@@ -491,6 +526,54 @@ mod tests {
         assert!(route_lines(Style::PLAIN, &unchecked, true).ends_with("effort max"));
         assert!(
             route_lines(Style::PLAIN, &route(), true).ends_with("checked by executor (same model)")
+        );
+    }
+
+    #[test]
+    fn a_result_repeats_the_route_only_when_progress_did_not_show_it() {
+        let whole = route_lines(UNICODE, &route(), true);
+        assert_eq!(result_route(UNICODE, &route(), true, false), Some(whole));
+        assert_eq!(
+            result_route(Style::PLAIN, &route(), false, true).as_deref(),
+            Some("Check  executor")
+        );
+        assert_eq!(
+            result_route(Style::PLAIN, &route(), true, true).as_deref(),
+            Some("Check  executor (same model)")
+        );
+        let unchecked = TaskRouteRecord {
+            checked_by: None,
+            ..route()
+        };
+        assert_eq!(result_route(Style::PLAIN, &unchecked, true, true), None);
+        let hostile = TaskRouteRecord {
+            checked_by: Some("ex\u{1b}[2Jec".into()),
+            ..route()
+        };
+        assert_eq!(
+            result_route(Style::PLAIN, &hostile, false, true).as_deref(),
+            Some("Check  ex[2Jec")
+        );
+    }
+
+    #[test]
+    fn a_path_inside_the_working_folder_is_shown_from_there() {
+        let base = Path::new("/work/project");
+        assert_eq!(
+            relative(
+                Path::new("/work/project/.iroute/artifacts/run-1/a.md"),
+                base
+            ),
+            ".iroute/artifacts/run-1/a.md"
+        );
+        assert_eq!(
+            relative(Path::new("/elsewhere/a.md"), base),
+            "/elsewhere/a.md"
+        );
+        assert_eq!(relative(Path::new("/work/project"), base), "/work/project");
+        assert_eq!(
+            relative(Path::new("/work/project-2/a.md"), base),
+            "/work/project-2/a.md"
         );
     }
 

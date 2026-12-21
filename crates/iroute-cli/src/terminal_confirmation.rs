@@ -10,6 +10,8 @@ pub fn require_terminal(non_interactive: bool, message: &'static str) -> Result<
 }
 
 pub fn confirm(preview: &str, instruction: &str, token: &str) -> Result<bool, Failure> {
+    // A live progress line would be redrawn over the question.
+    crate::progress::settle();
     prompt(
         preview,
         instruction,

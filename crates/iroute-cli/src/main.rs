@@ -5,8 +5,10 @@ mod chatgpt_auth;
 mod coding_commands;
 mod grammar;
 mod history_commands;
+mod line_input;
 mod model_commands;
 mod patch_approval;
+mod progress;
 mod render;
 #[cfg(all(feature = "coding", any(target_os = "linux", target_os = "macos")))]
 mod repository_commands;
@@ -208,6 +210,19 @@ fn parse_failure(kind: ErrorKind) -> Failure {
 }
 
 fn execute(cli: Cli) -> Result<Response, Failure> {
+    let term = env::var("TERM").ok();
+    let error_terminal = io::stderr().is_terminal();
+    let line = progress::ProgressLine::new(
+        progress::liveness(cli.quiet, error_terminal, term.as_deref()),
+        render::Style::detect(error_terminal, cli.no_color, |name| env::var(name).ok()),
+        cli.verbose,
+    );
+    let result = dispatch(cli, &line);
+    line.finish(result.is_ok());
+    result
+}
+
+fn dispatch(cli: Cli, line: &progress::ProgressLine) -> Result<Response, Failure> {
     let paths = || project_paths(cli.project.as_deref());
     let session_config = |paths: &ProjectPaths, session: ExecutionOverrides| {
         let overrides = ConfigOverrides {
@@ -230,14 +245,9 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
     let style = render::Style::detect(io::stdout().is_terminal(), cli.no_color, |name| {
         env::var(name).ok()
     });
-    let show_progress = !cli.quiet && io::stderr().is_terminal();
-    // Progress text can carry provider and model names, so it is filtered
-    // like everything else that reaches the terminal.
-    let progress = |message: &str| {
-        if show_progress {
-            eprintln!("{}", terminal_session::terminal_text(message));
-        }
-    };
+    // The progress line filters what it shows: the text can carry provider
+    // and model names.
+    let progress = |message: &str| line.report(message);
 
     match cli.command {
         #[cfg(all(feature = "coding", any(target_os = "linux", target_os = "macos")))]
@@ -422,7 +432,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 },
                 progress,
             )?;
-            styled_report(result, style)
+            styled_report(result, style, line.is_shown())
         }
         Some(Command::Resume {
             run_id,
@@ -440,7 +450,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 allow_remote,
                 progress,
             )?;
-            styled_report(result, style)
+            styled_report(result, style, line.is_shown())
         }
         Some(Command::Review {
             path,
@@ -474,7 +484,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 },
                 progress,
             )?;
-            styled_report(result, style)
+            styled_report(result, style, line.is_shown())
         }
         Some(Command::Auth(command)) => {
             let paths = paths()?;
@@ -575,7 +585,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 &paths,
                 |session| session_config(&paths, session),
                 cli.non_interactive || cli.json,
-                progress,
+                line,
                 style,
             )
         }
@@ -589,7 +599,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 &paths,
                 |session| session_config(&paths, session),
                 cli.non_interactive || cli.json,
-                progress,
+                line,
                 style,
                 execution::sessions::StartSession::New,
             )
@@ -603,11 +613,20 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
 }
 
 /// A run's result, with the terminal drawing of it for a styled terminal.
-fn styled_report(result: RunOutcome, style: render::Style) -> Result<Response, Failure> {
+/// `route_shown` says that progress already showed the task and the route.
+fn styled_report(
+    result: RunOutcome,
+    style: render::Style,
+    route_shown: bool,
+) -> Result<Response, Failure> {
     let drawn = (style != render::Style::PLAIN).then(|| {
         let mut drawn = String::new();
-        if let Some(route) = &result.task_route {
-            drawn.push_str(&render::route_lines(style, route, same_model(&result)));
+        let route = result
+            .task_route
+            .as_ref()
+            .and_then(|route| render::result_route(style, route, same_model(&result), route_shown));
+        if let Some(route) = route {
+            drawn.push_str(&route);
             drawn.push('\n');
         }
         let usage = &result.result.usage;
@@ -619,7 +638,10 @@ fn styled_report(result: RunOutcome, style: render::Style) -> Result<Response, F
             style,
             "report saved",
             tokens,
-            &result.artifact_path.display().to_string(),
+            &env::current_dir().map_or_else(
+                |_| result.artifact_path.display().to_string(),
+                |folder| render::relative(&result.artifact_path, &folder),
+            ),
         ));
         if let Some(cache) = &result.result.cache {
             drawn.push_str(&format!(
