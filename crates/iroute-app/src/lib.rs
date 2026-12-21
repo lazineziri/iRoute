@@ -1,3 +1,4 @@
+pub mod classify;
 #[cfg(all(feature = "coding", any(target_os = "linux", target_os = "macos")))]
 pub mod coding;
 mod configuration;
