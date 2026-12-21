@@ -439,6 +439,9 @@ fn diagnostics_are_read_only_and_do_not_claim_provider_readiness() {
         assert_eq!(data["initialized"], false);
         assert_eq!(data["providers"]["status"], "not_configured");
         assert_eq!(data["capabilities"]["tool_sandbox"], false);
+        assert_eq!(data["readiness"]["session_goal"], "not_initialized");
+        assert_eq!(data["readiness"]["providers"], serde_json::json!([]));
+        assert_eq!(data["readiness"]["effort"], "auto");
     }
     assert_eq!(project.path().read_dir().unwrap().count(), 0);
 }

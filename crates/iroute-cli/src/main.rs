@@ -719,6 +719,7 @@ fn diagnostics(
             "initialized": initialized,
             "configuration": { "valid": true, "files": json_value(files)? },
             "providers": { "status": provider_status, "configured": provider_count },
+            "readiness": json_value(iroute_app::readiness::readiness(paths, &effective.config, false)?)?,
             "capabilities": { "provider_calls": true, "credential_store": iroute_app::credentials::supported(), "tool_sandbox": false, "tool_sandbox_status": "unchecked" }
         }),
         text,

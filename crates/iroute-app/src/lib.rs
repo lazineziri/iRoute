@@ -9,6 +9,7 @@ mod execution_files;
 pub mod impact;
 mod isolated_model;
 mod project;
+pub mod readiness;
 mod repository;
 #[cfg(all(feature = "coding", any(target_os = "linux", target_os = "macos")))]
 pub mod repository_index;

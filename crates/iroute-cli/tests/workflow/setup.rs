@@ -271,3 +271,29 @@ fn paid_adapters_require_user_scope_official_endpoints_and_inference_consent() {
     );
     assert_eq!(denied_local["error"]["code"], "policy_denied");
 }
+
+#[test]
+fn diagnostics_report_readiness_without_contacting_a_provider() {
+    // The mock answers nothing: a diagnostic that contacted it would report
+    // the provider as unreachable rather than unchecked.
+    let mock = super::serve(vec![]);
+    let project = super::configured_project(mock.port, "");
+    for args in [
+        &["status", "--json"][..],
+        &["doctor", "--json"][..],
+        &["setup", "--check", "--non-interactive", "--json"][..],
+    ] {
+        let output = structured(&invoke(project.path(), args), 0);
+        let data = &output["data"];
+        assert_eq!(data["initialized"], true);
+        assert_eq!(data["providers"]["status"], "configured_unchecked");
+        let readiness = &data["readiness"];
+        assert_eq!(readiness["session_goal"], "unchecked", "{args:?}");
+        assert_eq!(readiness["providers"][0]["id"], "ollama");
+        assert_eq!(readiness["providers"][0]["state"], "unchecked");
+        assert_eq!(readiness["remote_run"], false);
+        assert_eq!(readiness["slots"][2]["position"], "worker");
+        assert_eq!(readiness["slots"][2]["binding"], "ollama/test-model");
+    }
+    assert!(mock.finish().is_empty());
+}
