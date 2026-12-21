@@ -72,7 +72,7 @@ pub fn setup(
                 );
             }
             let models = routing::discovered_models(paths, &effective.config, "ollama", None)?;
-            let Some(first) = models.first() else {
+            if models.is_empty() {
                 return Err(Failure::new(
                     3,
                     "provider_unavailable",
@@ -83,24 +83,32 @@ pub fn setup(
             for model in &models {
                 let _ = writeln!(prompt, "  {}", terminal_text(&model.id));
             }
-            let _ = write!(prompt, "Worker model [{}] ", first.id);
-            let input = ask(&prompt)?;
-            let model = if input.is_empty() { &first.id } else { &input };
-            if !models.iter().any(|entry| &entry.id == model) {
+            // An empty answer leaves the setting alone, which keeps it on
+            // `auto` in a new project: each task then picks its own model
+            // and effort.
+            let _ = write!(prompt, "Worker model [auto] ");
+            let model = ask(&prompt)?;
+            if !model.is_empty() && model != "auto" && !models.iter().any(|entry| entry.id == model)
+            {
                 return Err(Failure::invalid_arguments(
-                    "Choose a listed provider-qualified model ID.",
+                    "Choose auto or a listed provider-qualified model ID.",
                 ));
             }
-            let input = ask("Default effort [current] (auto, low, medium, high or max) ")?;
+            let input = ask("Default effort [auto] (auto, low, medium, high or max) ")?;
             let effort = if input.is_empty() {
-                effective.config.execution.effort
+                None
             } else {
-                parse_effort(&input).map_err(Failure::invalid_arguments)?
+                Some(parse_effort(&input).map_err(Failure::invalid_arguments)?)
             };
             if !initialized {
                 iroute_app::init(paths, false)?;
             }
-            settings::setup_ollama(paths, model, effort, register)?;
+            settings::setup_ollama(
+                paths,
+                (!model.is_empty()).then_some(model.as_str()),
+                effort,
+                register,
+            )?;
         }
         "2" => {
             if effective.config.execution.profile == Profile::LocalOnly

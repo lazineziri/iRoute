@@ -145,3 +145,48 @@ fn malformed_or_unsupported_lower_layers_cannot_hide_behind_an_override() {
         assert!(!error.to_string().contains("example-secret"));
     }
 }
+
+#[test]
+fn guided_setup_writes_the_model_and_effort_only_when_chosen() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = ProjectPaths::new(root.path().to_owned(), Some(root.path().join("user.toml")));
+    iroute_app::init(&paths, false).unwrap();
+    let read =
+        || -> Value { toml::from_str(&fs::read_to_string(&paths.project).unwrap()).unwrap() };
+    let worker = |written: &Value| {
+        written
+            .get("slots")
+            .and_then(|slots| slots.get("worker"))
+            .cloned()
+    };
+    let effort = |written: &Value| {
+        written
+            .get("execution")
+            .and_then(|table| table.get("effort"))
+            .cloned()
+    };
+
+    iroute_app::settings::setup_ollama(&paths, None, None, true).unwrap();
+    let written = read();
+    assert_eq!(
+        written["providers"]["ollama"]["type"].as_str(),
+        Some("ollama")
+    );
+    assert_eq!(worker(&written), None);
+    assert_eq!(effort(&written), None);
+
+    iroute_app::settings::setup_ollama(&paths, Some("ollama/m"), Some(Effort::High), true).unwrap();
+    let written = read();
+    assert_eq!(
+        written["slots"]["worker"]["model"].as_str(),
+        Some("ollama/m")
+    );
+    assert_eq!(written["execution"]["effort"].as_str(), Some("high"));
+
+    iroute_app::settings::setup_ollama(&paths, Some("auto"), Some(Effort::Auto), true).unwrap();
+    let written = read();
+    assert_eq!(written["slots"]["worker"]["model"].as_str(), Some("auto"));
+    assert_eq!(written["execution"]["effort"].as_str(), Some("auto"));
+
+    assert!(iroute_app::settings::setup_ollama(&paths, Some("not-qualified"), None, true).is_err());
+}

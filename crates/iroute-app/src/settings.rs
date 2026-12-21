@@ -111,22 +111,20 @@ fn set_named(
     })
 }
 
+/// Records what the guided setup chose. The worker model and the effort are
+/// written only when given, so a setup that leaves them alone keeps both on
+/// `auto` and lets each task decide.
 pub fn setup_ollama(
     paths: &ProjectPaths,
-    model: &str,
-    effort: Effort,
+    model: Option<&str>,
+    effort: Option<Effort>,
     register: bool,
 ) -> Result<(), AppError> {
-    if !is_model_ref(model) {
+    if model.is_some_and(|model| model != "auto" && !is_model_ref(model)) {
         return Err(AppError::InvalidConfig(
             "Use a provider-qualified model ID.".into(),
         ));
     }
-    let effort = serde_json::to_value(effort)
-        .map_err(|_| AppError::Internal("Could not encode the effort setting"))?;
-    let effort = effort
-        .as_str()
-        .ok_or(AppError::Internal("Invalid effort setting"))?;
     edit_settings(paths, SettingsScope::Project, |document| {
         if register
             && document
@@ -136,8 +134,12 @@ pub fn setup_ollama(
         {
             document["providers"]["ollama"]["type"] = value("ollama");
         }
-        document["slots"]["worker"]["model"] = value(model);
-        document["execution"]["effort"] = value(effort);
+        if let Some(model) = model {
+            document["slots"]["worker"]["model"] = value(model);
+        }
+        if let Some(effort) = effort {
+            document["execution"]["effort"] = value(crate::classify::effort_name(effort));
+        }
         Ok(())
     })
 }
