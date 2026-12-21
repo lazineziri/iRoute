@@ -7,8 +7,6 @@ mod grammar;
 mod history_commands;
 mod model_commands;
 mod patch_approval;
-// Most of the renderer is first used by the session in the next change.
-#[allow(dead_code)]
 mod render;
 #[cfg(all(feature = "coding", any(target_os = "linux", target_os = "macos")))]
 mod repository_commands;
@@ -45,6 +43,8 @@ const OUTPUT_SCHEMA_VERSION: u8 = 1;
 struct Response {
     data: Value,
     text: String,
+    /// The same result drawn for a terminal. Absent when the output is plain.
+    styled: Option<String>,
 }
 
 impl Response {
@@ -52,7 +52,21 @@ impl Response {
         Self {
             data,
             text: text.into(),
+            styled: None,
         }
+    }
+
+    /// Adds the terminal drawing of this result, unless the style is plain.
+    fn styled(mut self, style: render::Style, draw: impl FnOnce() -> String) -> Self {
+        if style != render::Style::PLAIN {
+            self.styled = Some(draw());
+        }
+        self
+    }
+
+    /// What to print: the terminal drawing when there is one.
+    fn display(&self) -> &str {
+        self.styled.as_deref().unwrap_or(&self.text)
     }
 }
 
@@ -136,7 +150,7 @@ fn main() -> ExitCode {
                 });
                 writeln!(io::stdout().lock(), "{json}")
             } else {
-                writeln!(io::stdout().lock(), "{}", response.text.trim_end())
+                writeln!(io::stdout().lock(), "{}", response.display().trim_end())
             };
             if let Err(error) = output {
                 eprintln!("iroute: Could not write result: {error}");
@@ -213,6 +227,9 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
         EffectiveConfig::load(paths, overrides, &PolicyCeiling::default()).map_err(Failure::from)
     };
     let config = |paths: &ProjectPaths| session_config(paths, ExecutionOverrides::default());
+    let style = render::Style::detect(io::stdout().is_terminal(), cli.no_color, |name| {
+        env::var(name).ok()
+    });
     let show_progress = !cli.quiet && io::stderr().is_terminal();
     // Progress text can carry provider and model names, so it is filtered
     // like everything else that reaches the terminal.
@@ -287,7 +304,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
         }
         Some(Command::Doctor | Command::Setup { check: true }) => {
             let paths = paths()?;
-            diagnostics(&paths, &config(&paths)?, cli.verbose)
+            diagnostics(&paths, &config(&paths)?, cli.verbose, style, false)
         }
         Some(Command::Plan {
             goal,
@@ -405,7 +422,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 },
                 progress,
             )?;
-            report_response(result)
+            styled_report(result, style)
         }
         Some(Command::Resume {
             run_id,
@@ -423,7 +440,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 allow_remote,
                 progress,
             )?;
-            report_response(result)
+            styled_report(result, style)
         }
         Some(Command::Review {
             path,
@@ -457,7 +474,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 },
                 progress,
             )?;
-            report_response(result)
+            styled_report(result, style)
         }
         Some(Command::Auth(command)) => {
             let paths = paths()?;
@@ -508,7 +525,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
         }
         Some(Command::Status) => {
             let paths = paths()?;
-            history_commands::status(&paths, &config(&paths)?)
+            history_commands::status(&paths, &config(&paths)?, style, false)
         }
         Some(Command::Reports(Reports::Show(selection))) => {
             history_commands::report(&paths()?, selection.run.as_deref())
@@ -543,7 +560,12 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
         )),
         Some(Command::Setup { check: false }) => {
             let paths = paths()?;
-            setup_commands::setup(&paths, || config(&paths), cli.non_interactive || cli.json)
+            setup_commands::setup(
+                &paths,
+                || config(&paths),
+                cli.non_interactive || cli.json,
+                style,
+            )
         }
         Some(Command::Tasks(command)) => setup_commands::tasks(command, &paths()?),
         Some(Command::Sessions(command)) => {
@@ -554,6 +576,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 |session| session_config(&paths, session),
                 cli.non_interactive || cli.json,
                 progress,
+                style,
             )
         }
         Some(Command::Permissions(command)) => {
@@ -567,6 +590,7 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                 |session| session_config(&paths, session),
                 cli.non_interactive || cli.json,
                 progress,
+                style,
                 execution::sessions::StartSession::New,
             )
         }
@@ -578,17 +602,59 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
     }
 }
 
+/// A run's result, with the terminal drawing of it for a styled terminal.
+fn styled_report(result: RunOutcome, style: render::Style) -> Result<Response, Failure> {
+    let drawn = (style != render::Style::PLAIN).then(|| {
+        let mut drawn = String::new();
+        if let Some(route) = &result.task_route {
+            drawn.push_str(&render::route_lines(style, route, same_model(&result)));
+            drawn.push('\n');
+        }
+        let usage = &result.result.usage;
+        let tokens = match (usage.input_tokens, usage.output_tokens) {
+            (None, None) => None,
+            (input, output) => Some(input.unwrap_or(0) + output.unwrap_or(0)),
+        };
+        drawn.push_str(&render::outcome(
+            style,
+            "report saved",
+            tokens,
+            &result.artifact_path.display().to_string(),
+        ));
+        if let Some(cache) = &result.result.cache {
+            drawn.push_str(&format!(
+                "\nReused report from {} with zero inference calls.",
+                render::terminal_text(&cache.origin_run_id)
+            ));
+        }
+        if let Some(path) = &result.export_path {
+            drawn.push_str(&format!(
+                "\nExported to {}",
+                render::terminal_text(&path.display().to_string())
+            ));
+        }
+        drawn
+    });
+    let mut response = report_response(result)?;
+    response.styled = drawn;
+    Ok(response)
+}
+
+/// Whether the check was done by the model that wrote the draft.
+fn same_model(result: &RunOutcome) -> bool {
+    let drafted = &result.result.executor;
+    result.review.as_ref().is_some_and(|review| {
+        review.executor.provider == drafted.provider && review.executor.model == drafted.model
+    })
+}
+
 fn report_response(result: RunOutcome) -> Result<Response, Failure> {
     let mut text = String::new();
     if let Some(route) = &result.task_route {
-        let drafted = &result.result.executor;
-        let same_model = result.review.as_ref().is_some_and(|review| {
-            review.executor.provider == drafted.provider && review.executor.model == drafted.model
-        });
         text.push_str(&render::route_lines(
             render::Style::PLAIN,
             route,
-            same_model,
+            same_model(&result),
         ));
         text.push('\n');
     }
@@ -696,11 +762,24 @@ fn help(path: &[String]) -> Result<Response, Failure> {
     Ok(Response::new(json!({ "help": &text }), text))
 }
 
+/// The read-only diagnostics, ending with the setup checklist and slots.
+/// `probe` asks local providers for their models, which only the session
+/// does; the standalone commands contact nothing.
 fn diagnostics(
     paths: &ProjectPaths,
     effective: &EffectiveConfig,
     verbose: bool,
+    style: render::Style,
+    probe: bool,
 ) -> Result<Response, Failure> {
+    let readiness = iroute_app::readiness::readiness(paths, &effective.config, probe)?;
+    let checklist = |style| {
+        format!(
+            "\n{}\n{}",
+            render::checklist(style, &readiness),
+            render::slots(style, &readiness)
+        )
+    };
     let files = paths.config_files()?;
     let initialized = files[1].exists;
     let provider_count = effective.config.providers.len();
@@ -731,11 +810,12 @@ fn diagnostics(
             "initialized": initialized,
             "configuration": { "valid": true, "files": json_value(files)? },
             "providers": { "status": provider_status, "configured": provider_count },
-            "readiness": json_value(iroute_app::readiness::readiness(paths, &effective.config, false)?)?,
+            "readiness": json_value(&readiness)?,
             "capabilities": { "provider_calls": true, "credential_store": iroute_app::credentials::supported(), "tool_sandbox": false, "tool_sandbox_status": "unchecked" }
         }),
-        text,
-    ))
+        format!("{text}{}", checklist(render::Style::PLAIN)),
+    )
+    .styled(style, || format!("{text}{}", checklist(style))))
 }
 
 fn inspect_config(command: Config, effective: EffectiveConfig) -> Result<Response, Failure> {

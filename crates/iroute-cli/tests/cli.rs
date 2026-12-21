@@ -524,3 +524,32 @@ fn credential_material_is_not_printed_in_success_or_error_output() {
         assert!(!String::from_utf8_lossy(&output.stderr).contains(SECRET));
     }
 }
+
+#[test]
+fn diagnostics_text_ends_with_the_setup_checklist_and_slots() {
+    let project = tempfile::tempdir().unwrap();
+    let output = invoke(project.path(), &["setup", "--check", "--non-interactive"]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("Project  "), "{text}");
+    assert!(
+        text.ends_with(
+            "Tool sandbox readiness unchecked.\n\
+             Setup   x project not initialized   x no provider configured\n\
+             Slots   architect  auto        executor  auto\n        worker     auto        scout     auto\n"
+        ),
+        "{text}"
+    );
+
+    structured(&invoke(project.path(), &["init", "--json"]), 0);
+    let output = invoke(project.path(), &["status"]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let checklist = text
+        .find("Setup   ok project   x no provider configured\nSlots   architect  auto")
+        .unwrap_or_else(|| panic!("no checklist in: {text}"));
+    assert!(checklist < text.find("Active runs").unwrap(), "{text}");
+    assert!(!text.contains('\u{1b}'));
+}

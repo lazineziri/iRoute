@@ -18,6 +18,7 @@ pub fn setup(
     paths: &ProjectPaths,
     load: impl Fn() -> Result<EffectiveConfig, Failure>,
     non_interactive: bool,
+    style: crate::render::Style,
 ) -> Result<Response, Failure> {
     terminal_confirmation::require_terminal(
         non_interactive,
@@ -130,7 +131,7 @@ pub fn setup(
         }
         _ => return Err(Failure::invalid_arguments("Choose 0, 1, or 2.")),
     }
-    diagnostics(paths, &load()?, false)
+    diagnostics(paths, &load()?, false, style, true)
 }
 
 fn ask(prompt: &str) -> Result<String, Failure> {

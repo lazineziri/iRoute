@@ -3,11 +3,18 @@ use std::fmt::Write;
 use iroute_app::{EffectiveConfig, ProjectPaths, execution::history};
 use serde_json::json;
 
-use crate::{Failure, Response, diagnostics, json_value, terminal_session::terminal_text};
+use crate::{
+    Failure, Response, diagnostics, json_value, render::Style, terminal_session::terminal_text,
+};
 
-pub fn status(paths: &ProjectPaths, effective: &EffectiveConfig) -> Result<Response, Failure> {
+pub fn status(
+    paths: &ProjectPaths,
+    effective: &EffectiveConfig,
+    style: Style,
+    probe: bool,
+) -> Result<Response, Failure> {
     let history = history::status(paths)?;
-    let mut response = diagnostics(paths, effective, false)?;
+    let mut response = diagnostics(paths, effective, false, style, probe)?;
     let config = &effective.config;
     response.data["execution"] = json_value(&config.execution)?;
     response.data["budget"] = json_value(&config.budget)?;
@@ -17,7 +24,8 @@ pub fn status(paths: &ProjectPaths, effective: &EffectiveConfig) -> Result<Respo
         "sandbox": config.security.sandbox,
     });
     response.data["history"] = json_value(&history)?;
-    let text = &mut response.text;
+    let mut history_text = String::new();
+    let text = &mut history_text;
     let _ = write!(
         text,
         "\n\nActive runs  {}\nInterrupted runs  {}",
@@ -65,7 +73,13 @@ pub fn status(paths: &ProjectPaths, effective: &EffectiveConfig) -> Result<Respo
     } else {
         text.push_str("\n\nNo completed reports yet.");
     }
-    response.text = terminal_text(&response.text);
+    // The history names goals and reports, so it is filtered. The styled
+    // diagnostics above it carry colour sequences and are already filtered.
+    let history_text = terminal_text(&history_text);
+    response.text = terminal_text(&response.text) + &history_text;
+    if let Some(styled) = &mut response.styled {
+        styled.push_str(&history_text);
+    }
     Ok(response)
 }
 

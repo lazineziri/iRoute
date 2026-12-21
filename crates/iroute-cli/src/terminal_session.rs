@@ -20,34 +20,16 @@ use crate::{
         parse_reasoning,
     },
     history_commands, json_value, model_commands, patch_approval, patch_preview_response,
-    report_response, resume_selection, setup_commands, terminal_confirmation,
+    render::{self, Style},
+    resume_selection, setup_commands, styled_report, terminal_confirmation,
 };
-
-const HELP: &str = "Type a goal to run a report.\n\
-/review [path]   Review Git-tracked source\n\
-/context [path]  Preview selected Git-tracked source\n\
-/plan <goal>     Save an execution plan\n\
-/patch [plan-id] Preview a saved patch plan\n\
-/apply [plan-id] Review and approve a saved patch\n\
-/resume [id]     Resume work in this folder\n\
-/status          Show project status and run history\n\
-/report [id]     Read the latest report in this folder\n\
-/tasks [run]     List journaled run tasks\n\
-/graph [run]     Show task dependencies\n\
-/permissions     Show the effective restrictions\n\
-/models          List discovered models\n\
-/slots           Show effective model positions\n\
-/profile [name]  Show or set the session profile\n\
-/effort [level]  Show or set the session effort\n\
-/reasoning [id]  Show or set the session reasoning request\n\
-/help            Show these commands\n\
-/exit            Close the session";
 
 pub fn open(
     paths: &ProjectPaths,
     load: impl Fn(ExecutionOverrides) -> Result<EffectiveConfig, Failure>,
     non_interactive: bool,
     progress: impl Fn(&str),
+    style: Style,
     start: StartSession<'_>,
 ) -> Result<Response, Failure> {
     let stdin = io::stdin();
@@ -63,18 +45,35 @@ pub fn open(
         .map(|record| record.overrides.clone())
         .unwrap_or_default();
     let mut config = load(overrides.clone())?;
-    write_line(&format!(
-        "iRoute  {}",
-        terminal_text(&paths.root.display().to_string())
+    write_styled(&render::header(
+        style,
+        &paths.root.display().to_string(),
+        config.config.execution.profile,
+        config.config.execution.effort,
     ))?;
     if let Some(session) = &session {
         sessions::touch(paths, &session.id, &overrides)?;
         write_line(&format!("Session  {}", session.id))?;
     }
+    let readiness = iroute_app::readiness::readiness(paths, &config.config, true)?;
+    write_styled(&render::checklist(style, &readiness))?;
+    write_styled(&render::slots(style, &readiness))?;
+    if let Some(reason) = render::setup_offer(&readiness) {
+        write_line(reason)?;
+        if render::setup_helps(readiness.session_goal) && confirm_setup(&stdin)? {
+            match setup_commands::setup(paths, || load(overrides.clone()), false, style) {
+                Ok(response) => {
+                    config = load(overrides.clone())?;
+                    write_styled(response.display())?;
+                }
+                Err(error) => report_failure(style, error),
+            }
+        }
+    }
     write_line("Enter a goal or /help.")?;
     let mut buffer = String::new();
     loop {
-        write!(stdout, "iroute> ")
+        write!(stdout, "{}", render::prompt(style))
             .and_then(|()| io::stdout().flush())
             .map_err(terminal_error)?;
         buffer.clear();
@@ -91,13 +90,16 @@ pub fn open(
         }
         let previous = overrides.clone();
         let result = handle(
-            paths,
+            Turn {
+                paths,
+                load: &load,
+                progress: &progress,
+                style,
+                command,
+                argument,
+            },
             &mut config,
             &mut overrides,
-            &load,
-            command,
-            argument,
-            &progress,
         );
         if let Some(session) = &session {
             if overrides != previous {
@@ -114,13 +116,8 @@ pub fn open(
             }
         }
         match result {
-            Ok(response) => write_line(&response.text)?,
-            Err(error) => {
-                eprintln!("iroute: {}", terminal_text(&error.message));
-                if let Some(run_id) = error.run_id {
-                    eprintln!("iroute: Run {}", terminal_text(&run_id));
-                }
-            }
+            Ok(response) => write_styled(response.display())?,
+            Err(error) => report_failure(style, error),
         }
     }
     Ok(Response::new(
@@ -135,6 +132,7 @@ pub fn manage(
     load: impl Fn(ExecutionOverrides) -> Result<EffectiveConfig, Failure>,
     non_interactive: bool,
     progress: impl Fn(&str),
+    style: Style,
 ) -> Result<Response, Failure> {
     match command {
         Sessions::List => {
@@ -179,6 +177,7 @@ pub fn manage(
             load,
             non_interactive,
             progress,
+            style,
             StartSession::Resume(session_id.as_deref()),
         ),
         Sessions::Delete {
@@ -226,18 +225,38 @@ struct SessionSettings<'a, F> {
     load: &'a F,
 }
 
+/// What one line typed in the session needs besides the session's settings.
+struct Turn<'a, L, P> {
+    paths: &'a ProjectPaths,
+    load: &'a L,
+    progress: &'a P,
+    style: Style,
+    command: &'a str,
+    argument: &'a str,
+}
+
 fn handle(
-    paths: &ProjectPaths,
+    turn: Turn<'_, impl Fn(ExecutionOverrides) -> Result<EffectiveConfig, Failure>, impl Fn(&str)>,
     config: &mut EffectiveConfig,
     overrides: &mut ExecutionOverrides,
-    load: &impl Fn(ExecutionOverrides) -> Result<EffectiveConfig, Failure>,
-    command: &str,
-    argument: &str,
-    progress: &impl Fn(&str),
 ) -> Result<Response, Failure> {
+    let Turn {
+        paths,
+        load,
+        progress,
+        style,
+        command,
+        argument,
+    } = turn;
     match command {
-        "/help" => Ok(Response::new(json!({}), HELP)),
-        "/status" => history_commands::status(paths, config),
+        "/help" => Ok(Response::new(json!({}), render::help(Style::PLAIN))
+            .styled(style, || render::help(style))),
+        "/status" => history_commands::status(paths, config, style, true),
+        "/setup" => {
+            let response = setup_commands::setup(paths, || load(overrides.clone()), false, style)?;
+            *config = load(overrides.clone())?;
+            Ok(response)
+        }
         "/report" => history_commands::report(paths, (!argument.is_empty()).then_some(argument)),
         "/tasks" => setup_commands::tasks(
             Tasks::List {
@@ -293,7 +312,7 @@ fn handle(
                 },
                 progress,
             )?;
-            report_response(result)
+            styled_report(result, style)
         }
         "/context" => crate::repository_preview_response(execution::preview_repository(
             paths,
@@ -321,31 +340,31 @@ fn handle(
             } else {
                 argument.to_owned()
             };
-            report_response(execution::resume(
+            styled_report(
+                execution::resume(paths, &config.config, &run_id, false, progress)?,
+                style,
+            )
+        }
+        "" => styled_report(
+            execution::run(
                 paths,
                 &config.config,
-                &run_id,
-                false,
+                RunRequest {
+                    goal: argument,
+                    input: None,
+                    output: None,
+                    budget_usd: None,
+                    route: Default::default(),
+                    source_summary: false,
+                    verify_with: None,
+                    reuse: false,
+                    chatgpt_preview: None,
+                    auto_route: true,
+                },
                 progress,
-            )?)
-        }
-        "" => report_response(execution::run(
-            paths,
-            &config.config,
-            RunRequest {
-                goal: argument,
-                input: None,
-                output: None,
-                budget_usd: None,
-                route: Default::default(),
-                source_summary: false,
-                verify_with: None,
-                reuse: false,
-                chatgpt_preview: None,
-                auto_route: true,
-            },
-            progress,
-        )?),
+            )?,
+            style,
+        ),
         _ => Err(Failure::invalid_arguments(
             "Unknown session command. Use /help.",
         )),
@@ -394,11 +413,52 @@ fn write_line(text: &str) -> Result<(), Failure> {
     writeln!(io::stdout().lock(), "{}", terminal_text(text)).map_err(terminal_error)
 }
 
+/// Writes text the renderer drew. Its colour sequences are its own, and
+/// everything else in it was filtered when it was drawn.
+fn write_styled(text: &str) -> Result<(), Failure> {
+    writeln!(io::stdout().lock(), "{}", text.trim_end()).map_err(terminal_error)
+}
+
+fn report_failure(style: Style, error: Failure) {
+    eprintln!(
+        "{}",
+        render::failure(style, error.code, &error.message, goal_hint(error.code))
+    );
+    if let Some(run_id) = error.run_id {
+        eprintln!("  Run {}", terminal_text(&run_id));
+    }
+}
+
+/// The session command that helps with a failure, where there is one.
+fn goal_hint(code: &str) -> Option<&'static str> {
+    (code == "provider_unavailable").then_some("/setup")
+}
+
+/// Asks whether to run the guided setup now. An empty answer means yes.
+fn confirm_setup(stdin: &io::Stdin) -> Result<bool, Failure> {
+    write!(io::stdout(), "Set it up now? [Y/n] ")
+        .and_then(|()| io::stdout().flush())
+        .map_err(terminal_error)?;
+    let mut answer = String::new();
+    stdin.read_line(&mut answer).map_err(terminal_error)?;
+    Ok(matches!(
+        answer.trim().to_lowercase().as_str(),
+        "" | "y" | "yes"
+    ))
+}
+
 pub(crate) use crate::render::terminal_text;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_provider_points_at_setup_and_other_failures_do_not() {
+        assert_eq!(goal_hint("provider_unavailable"), Some("/setup"));
+        assert_eq!(goal_hint("incomplete_report"), None);
+        assert_eq!(goal_hint("budget_exceeded"), None);
+    }
 
     #[test]
     fn command_parser_keeps_the_whole_path_or_goal() {
