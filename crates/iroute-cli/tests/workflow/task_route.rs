@@ -347,3 +347,27 @@ fn text_output_shows_the_task_and_route() {
     );
     mock.finish();
 }
+
+#[test]
+fn text_output_says_when_the_same_model_checked_its_own_draft() {
+    let mock = serve(
+        draft()
+            .into_iter()
+            .chain([Reply::status(
+                "/api/tags",
+                200,
+                &json!({"models": [{"name": MODEL}]}).to_string(),
+            )])
+            .chain(verdict(true))
+            .collect(),
+    );
+    let project = configured_project(mock.port, "");
+    let output = invoke(project.path(), &["run", RISKY_GOAL]);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("- effort low - checked by architect (same model)\n"),
+        "{text}"
+    );
+    mock.finish();
+}

@@ -212,9 +212,11 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
     };
     let config = |paths: &ProjectPaths| session_config(paths, ExecutionOverrides::default());
     let show_progress = !cli.quiet && io::stderr().is_terminal();
+    // Progress text can carry provider and model names, so it is filtered
+    // like everything else that reaches the terminal.
     let progress = |message: &str| {
         if show_progress {
-            eprintln!("{message}");
+            eprintln!("{}", terminal_session::terminal_text(message));
         }
     };
 
@@ -577,7 +579,15 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
 fn report_response(result: RunOutcome) -> Result<Response, Failure> {
     let mut text = String::new();
     if let Some(route) = &result.task_route {
-        text.push_str(&render::route_lines(render::Style::PLAIN, route));
+        let drafted = &result.result.executor;
+        let same_model = result.review.as_ref().is_some_and(|review| {
+            review.executor.provider == drafted.provider && review.executor.model == drafted.model
+        });
+        text.push_str(&render::route_lines(
+            render::Style::PLAIN,
+            route,
+            same_model,
+        ));
         text.push('\n');
     }
     text.push_str(&format!(
