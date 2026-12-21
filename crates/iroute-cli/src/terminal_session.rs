@@ -64,7 +64,7 @@ pub fn open(
             match setup_commands::setup(paths, || load(overrides.clone()), false, style) {
                 Ok(response) => {
                     config = load(overrides.clone())?;
-                    write_styled(response.display())?;
+                    write_styled(&shown(&response))?;
                 }
                 Err(error) => report_failure(style, error),
             }
@@ -116,7 +116,7 @@ pub fn open(
             }
         }
         match result {
-            Ok(response) => write_styled(response.display())?,
+            Ok(response) => write_styled(&shown(&response))?,
             Err(error) => report_failure(style, error),
         }
     }
@@ -413,8 +413,18 @@ fn write_line(text: &str) -> Result<(), Failure> {
     writeln!(io::stdout().lock(), "{}", terminal_text(text)).map_err(terminal_error)
 }
 
-/// Writes text the renderer drew. Its colour sequences are its own, and
-/// everything else in it was filtered when it was drawn.
+/// What the session prints for a result. Only a drawing made by the renderer
+/// goes out as it is: its colour sequences are its own, and every name in it
+/// was filtered when it was drawn. Any other text may name files, models or
+/// goals, so it is filtered here.
+fn shown(response: &Response) -> String {
+    match &response.styled {
+        Some(drawn) => drawn.clone(),
+        None => terminal_text(&response.text),
+    }
+}
+
+/// Writes text the renderer drew, or text that `shown` has filtered.
 fn write_styled(text: &str) -> Result<(), Failure> {
     writeln!(io::stdout().lock(), "{}", text.trim_end()).map_err(terminal_error)
 }
@@ -452,6 +462,21 @@ pub(crate) use crate::render::terminal_text;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_without_a_terminal_drawing_is_filtered_before_it_is_shown() {
+        let hostile = "src/ev\u{1b}[2Jil.rs\u{202e}\nnext line";
+        let plain = Response::new(json!({}), hostile);
+        assert_eq!(shown(&plain), "src/ev[2Jil.rs\nnext line");
+
+        let colour = Style {
+            color: true,
+            unicode: true,
+        };
+        let drawn = Response::new(json!({}), hostile).styled(colour, || render::help(colour));
+        assert_eq!(shown(&drawn), render::help(colour));
+        assert!(shown(&drawn).contains('\u{1b}'));
+    }
 
     #[test]
     fn a_missing_provider_points_at_setup_and_other_failures_do_not() {

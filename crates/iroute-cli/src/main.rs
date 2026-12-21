@@ -804,6 +804,10 @@ fn diagnostics(
             }
         }
     }
+    // The text names the project folder and its configuration files, and a
+    // path may hold control characters. Both forms below are built from the
+    // filtered text.
+    let text = render::terminal_text(&text);
     Ok(Response::new(
         json!({
             "project": json_value(&paths.root)?,

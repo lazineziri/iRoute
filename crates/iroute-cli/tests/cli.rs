@@ -553,3 +553,22 @@ fn diagnostics_text_ends_with_the_setup_checklist_and_slots() {
     assert!(checklist < text.find("Active runs").unwrap(), "{text}");
     assert!(!text.contains('\u{1b}'));
 }
+
+#[cfg(unix)]
+#[test]
+fn diagnostics_filter_control_characters_out_of_the_project_path() {
+    let parent = tempfile::tempdir().unwrap();
+    let project = parent.path().join("ev\u{1b}[2Jil\u{202e}");
+    std::fs::create_dir(&project).unwrap();
+    for arguments in [
+        &["setup", "--check", "--non-interactive"][..],
+        &["doctor", "--verbose"][..],
+    ] {
+        let output = invoke(&project, arguments);
+        assert!(output.status.success(), "{arguments:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("ev[2Jil"), "{text:?}");
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(!text.contains('\u{202e}'), "{text:?}");
+    }
+}
