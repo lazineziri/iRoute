@@ -16,7 +16,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `iroute effort set` is used as it is.
 - `iroute run` and a goal typed in the session no longer always use the
   `worker` slot. Pass `--slot`, or use the `manual` profile, to choose it
-  yourself.
+  yourself. With `--allow-remote`, a goal can now be drafted by an API model
+  bound to `architect` or `executor`, not only reviewed by one.
+- `iroute review` and `/review` use the `architect` slot instead of `worker`.
+  Batched review keeps its slot.
+- `iroute effort show` reports no output limit for `auto` and lists the limit
+  of each level.
 - Guided setup leaves the worker model and the effort on `auto` unless you
   choose them.
 
@@ -39,7 +44,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A setup check. The terminal session opens with a checklist of the project,
   its providers and the four slots, says why a goal could not run, and offers
   guided setup. `/setup` runs it inside the session. `iroute status`,
-  `iroute doctor` and `iroute setup --check` end with the same checklist and
+  `iroute doctor` and `iroute setup --check` show the same checklist and
   report it as `readiness` with `--json`.
 - Task-based routing. Each goal gets one routing decision from fixed rules:
   the slot and effort follow the task, and the decision is shown before the

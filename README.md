@@ -44,7 +44,7 @@ See the [release guide](RELEASE.md) for native packages, checksum verification, 
 | `iroute config get <key> [--effective]` | Effective value for a dotted key |
 | `iroute config explain <key>` | Setting history with its source and any applied policy adjustment |
 | `iroute config validate` | Validate each loaded configuration layer and the effective result |
-| `iroute setup`, `iroute setup --check` | Guide project and provider setup, or run read-only diagnostics that end with the setup checklist. |
+| `iroute setup`, `iroute setup --check` | Guide project and provider setup, or run read-only diagnostics that include the setup checklist. |
 | `iroute sessions list`, `show`, `resume`, `delete` | Manage this project's saved terminal sessions and run references. |
 | `iroute tasks list`, `show`, `graph` | Inspect journaled task states and dependencies for a project run. |
 | `iroute permissions show`, `set`, `explain` | Inspect the effective policy, set scoped preferences, and see tool requirements. |
@@ -133,8 +133,8 @@ iRoute makes one routing decision for each goal. Fixed rules read the goal's wor
 The rules match English words. A goal in another language gets the general route.
 
 - **Risk** is high when the goal names security, a vulnerability, a credential, a secret, a password, auth or authentication, production, or a delete, and for `iroute review --focus security`. Otherwise it is low, or medium for a change or a review.
-- **Complexity** goes up by one when the input fills more than half of the input limit and by one when the risk is high. At 4 or more the effort goes up one level.
-- **The slot** follows the task unless you pass `--slot` or use the `manual` profile.
+- **Complexity** goes up by one when the input fills more than half of the input limit and by one when the risk is high. At 4 or more the effort goes up one level. For `iroute review` the size of the repository context does not count.
+- **The slot** follows the task unless you pass `--slot` or use the `manual` profile. If the task's slot cannot be used in this run, the goal stays on the slot it would have used otherwise, which is `worker` unless you named one. That happens when the slot is bound to an API model and the run does not allow remote providers, and when `--verify-with` names that slot.
 - **The effort** follows the task while the effort setting is `auto`, which is the default. A level you set with `iroute effort set`, `--effort` or `/effort` is used as it is.
 
 Before a run starts, iRoute shows what it decided:
@@ -160,9 +160,9 @@ With one model available, every slot resolves to it and only the effort varies. 
 
 #### The check on high-risk goals
 
-A goal with high risk is reviewed by a second slot, as if you had passed `--verify-with`. The reviewing slot is `architect`, or `executor` when the goal itself went to `architect`. With `auto` slots it takes a different model from the one that wrote the draft when one is available. When it is the same model, the output says so. The rules of `--verify-with` apply: the run needs a budget for two model calls, each call gets half of the limits, and a rejected draft is not published.
+A goal with high risk is reviewed by a second slot, as if you had passed `--verify-with`. The reviewing slot is `architect`, or `executor` when the goal itself went to `architect`. If that slot cannot be used in this run, the other of the two reviews, and failing that the slot that wrote the draft. With `auto` slots it takes a different model from the one that wrote the draft when one is available. When it is the same model, the output says so. The rules of `--verify-with` apply: the run needs a budget for two model calls, each call gets half of the limits, and a rejected draft is not published.
 
-The automatic check does not run under the `manual` profile, with `--reuse`, or when you pass `--verify-with` yourself. It applies to goals, not to `iroute review`.
+The automatic check does not run under the `manual` profile, with `--reuse`, or when you pass `--verify-with` yourself. With `--reuse` the route line says `not checked (--reuse)`. The check applies to goals, not to `iroute review`.
 
 Explicitly request a second pass with `--verify-with architect` or another position. The draft passes the deterministic verifier before review. The review receives the goal, input and verified draft, and publication requires its acceptance. Each phase reserves half of the token and spending ceilings, shares the wall-time deadline, and records its own provider, model, slot and usage. Fallback happens during preflight, before a model receives the task.
 
@@ -297,7 +297,7 @@ Slots   architect  auto        executor  auto
         worker     auto        scout     auto
 ```
 
-The session asks local providers for their models to fill in the checklist, and contacts no remote service. When a goal could not run, the session says why. If guided setup can fix it, the session offers to run it there, and `/setup` runs it at any time. `iroute status`, `iroute doctor` and `iroute setup --check` end with the same checklist without contacting a provider, so they show a local provider as not checked.
+The session asks local providers for their models to fill in the checklist, and contacts no remote service. When a goal could not run, the session says why. If guided setup can fix it, the session offers to run it there, and `/setup` runs it at any time. `iroute doctor` and `iroute setup --check` end with the same checklist, and `iroute status` shows it above the run history. They contact no provider, so they show a local provider as not checked. Guided setup shows the current worker model and effort in brackets and keeps them on an empty answer. Type `auto` to let iRoute choose.
 
 Type a goal to run a report, `/context src` to preview repository context, `/review src` to review it, `/patch` to inspect the latest patch plan, `/apply` to review and approve it, or `/resume` to continue an interrupted run. `/help` lists available commands. The arrow keys recall and edit earlier lines for the length of the session. A session goal runs on local providers. Use the standalone `review` or `run` command for explicit remote inference authorization.
 
