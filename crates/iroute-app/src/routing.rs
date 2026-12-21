@@ -368,6 +368,83 @@ pub(crate) struct Route<'a> {
     pub automatic: bool,
     pub reasoning: &'a str,
     pub remote_allowed: bool,
+    /// A model to try only after every other candidate. A second-slot check
+    /// sets this to the model that wrote the draft, so that a different model
+    /// checks it whenever one is available.
+    pub avoid: Option<String>,
+}
+
+/// A model an `auto` slot may choose, with what is known of its strength.
+pub(crate) struct Candidate {
+    pub reference: String,
+    pub local: bool,
+    pub price: f64,
+    pub context: u64,
+    pub size: u64,
+}
+
+/// Orders the candidates for one slot: the slot's pick first, then the rest,
+/// nearest in strength first.
+///
+/// Strength runs from API models (by price, then context) to local models (by
+/// size, then context). `architect` and `executor` take the strongest;
+/// `worker` and `scout` stay on a local model whenever there is one, so that
+/// simple work does not leave the machine or cost money.
+pub(crate) fn rank(
+    mut candidates: Vec<Candidate>,
+    position: Position,
+    profile: Profile,
+) -> Vec<String> {
+    candidates.sort_by(|left, right| {
+        left.local
+            .cmp(&right.local)
+            .then(right.price.total_cmp(&left.price))
+            .then(right.size.cmp(&left.size))
+            .then(right.context.cmp(&left.context))
+            .then_with(|| left.reference.cmp(&right.reference))
+    });
+    let count = candidates.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let locals: Vec<usize> = (0..count)
+        .filter(|&index| candidates[index].local)
+        .collect();
+    let strongest_local = locals.first().copied();
+    let middle_local = locals.get(locals.len() / 2).copied();
+    let weakest_local = locals.last().copied();
+    let pick = match (position, profile) {
+        (Position::Scout, _) | (Position::Worker, Profile::Economy) => {
+            weakest_local.unwrap_or(count - 1)
+        }
+        (Position::Worker, Profile::Performance) => 0,
+        (Position::Worker, _) => middle_local.unwrap_or(count / 2),
+        (Position::Architect | Position::Executor, Profile::Economy) => {
+            strongest_local.unwrap_or(count / 2)
+        }
+        (Position::Architect | Position::Executor, _) => 0,
+    };
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by_key(|&index| (index.abs_diff(pick), index));
+    order
+        .into_iter()
+        .map(|index| candidates[index].reference.clone())
+        .collect()
+}
+
+/// The order in which a slot's models are tried: discovered ones, then the
+/// slot's own bindings, with an avoided model moved to the end.
+fn candidates(discovered: Vec<String>, pinned: &[String], avoid: Option<&str>) -> Vec<String> {
+    let mut references: Vec<String> = discovered
+        .into_iter()
+        .filter(|reference| !pinned.contains(reference))
+        .collect();
+    references.extend(pinned.iter().cloned());
+    if let Some(index) = avoid.and_then(|avoid| references.iter().position(|item| item == avoid)) {
+        let avoided = references.remove(index);
+        references.push(avoided);
+    }
+    references
 }
 
 impl<'a> Route<'a> {
@@ -424,6 +501,7 @@ impl<'a> Route<'a> {
             automatic: slot.model == "auto",
             reasoning,
             remote_allowed,
+            avoid: None,
         };
         if let [reference] = route.references.as_slice()
             && !route.automatic
@@ -462,15 +540,12 @@ impl<'a> Route<'a> {
         progress: &impl Fn(&str),
         remaining: impl Fn() -> Result<Duration, RunError>,
     ) -> Result<ReadyRoute, RunError> {
-        let mut references = if self.automatic {
+        let discovered = if self.automatic {
             self.discover(paths, config, budget, &remaining)?
-                .into_iter()
-                .filter(|reference| !self.references.contains(reference))
-                .collect()
         } else {
             Vec::new()
         };
-        references.extend(self.references.iter().cloned());
+        let references = candidates(discovered, &self.references, self.avoid.as_deref());
         let mut last = invalid_model("No eligible model was found for the selected slot.");
         for (index, reference) in references.iter().enumerate() {
             progress("Checking configured model");
@@ -480,7 +555,7 @@ impl<'a> Route<'a> {
                     selected.rationale = if index > 0 {
                         "eligible_fallback"
                     } else if self.automatic {
-                        "profile_rank"
+                        "role_rank"
                     } else {
                         "slot_binding"
                     };
@@ -499,7 +574,7 @@ impl<'a> Route<'a> {
         budget: &RouteBudget,
         remaining: &impl Fn() -> Result<Duration, RunError>,
     ) -> Result<Vec<String>, RunError> {
-        let mut candidates = Vec::new();
+        let mut found = Vec::new();
         for (id, provider) in &config.providers {
             if self.validate_candidate(provider).is_err()
                 || (is_api_provider(&provider.kind)
@@ -510,12 +585,12 @@ impl<'a> Route<'a> {
             let Ok(adapter) = open_provider(paths, config, id) else {
                 continue;
             };
-            let Ok(models) = adapter.list(remaining()?.min(INSPECTION_TIMEOUT)) else {
+            let Ok(models) = adapter.catalog(remaining()?.min(INSPECTION_TIMEOUT)) else {
                 continue;
             };
             let policies = adapter.api_policy(paths, id)?;
             for model in models {
-                let reference = format!("{id}/{model}");
+                let reference = format!("{id}/{}", model.name);
                 if !is_model_ref(&reference) {
                     continue;
                 }
@@ -523,33 +598,28 @@ impl<'a> Route<'a> {
                     if let Some(policy) = policies
                         .models
                         .iter()
-                        .find(|policy| policy.id == model && policy.structured_output)
+                        .find(|policy| policy.id == model.name && policy.structured_output)
                     {
-                        candidates.push((
+                        found.push(Candidate {
                             reference,
-                            policy.estimated_cost(budget.input_tokens, budget.output_tokens),
-                            policy.context_tokens,
-                        ));
+                            local: false,
+                            price: policy.estimated_cost(budget.input_tokens, budget.output_tokens),
+                            context: policy.context_tokens,
+                            size: 0,
+                        });
                     }
                 } else {
-                    candidates.push((reference, 0.0, 0));
+                    found.push(Candidate {
+                        reference,
+                        local: true,
+                        price: 0.0,
+                        context: 0,
+                        size: model.size.unwrap_or(0),
+                    });
                 }
             }
         }
-        candidates.sort_by(|left, right| {
-            let cost = left.1.total_cmp(&right.1);
-            let context = right.2.cmp(&left.2);
-            let score = if self.profile == Profile::Performance {
-                context.then(cost)
-            } else {
-                cost.then(context)
-            };
-            score.then_with(|| left.0.cmp(&right.0))
-        });
-        Ok(candidates
-            .into_iter()
-            .map(|candidate| candidate.0)
-            .collect())
+        Ok(rank(found, self.position, self.profile))
     }
 
     fn check(
@@ -719,4 +789,112 @@ fn unsupported_reasoning() -> RunError {
 
 fn unavailable(message: &'static str) -> RunError {
     RunError::new(3, "provider_unavailable", message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Position::{Architect, Executor, Scout, Worker};
+    use Profile::{Balanced, Economy, Performance};
+
+    fn local(reference: &str, size: u64) -> Candidate {
+        Candidate {
+            reference: reference.into(),
+            local: true,
+            price: 0.0,
+            context: 0,
+            size,
+        }
+    }
+
+    fn api(reference: &str, price: f64, context: u64) -> Candidate {
+        Candidate {
+            reference: reference.into(),
+            local: false,
+            price,
+            context,
+            size: 0,
+        }
+    }
+
+    #[test]
+    fn local_models_are_ranked_by_size_for_each_role() {
+        let locals = || {
+            vec![
+                local("l/tiny", 1),
+                local("l/big", 30),
+                local("l/small", 3),
+                local("l/mid", 14),
+            ]
+        };
+        assert_eq!(
+            rank(locals(), Architect, Balanced),
+            ["l/big", "l/mid", "l/small", "l/tiny"]
+        );
+        assert_eq!(rank(locals(), Executor, Balanced)[0], "l/big");
+        assert_eq!(
+            rank(locals(), Worker, Balanced),
+            ["l/small", "l/mid", "l/tiny", "l/big"]
+        );
+        assert_eq!(rank(locals(), Scout, Balanced)[0], "l/tiny");
+        assert_eq!(rank(locals(), Worker, Performance)[0], "l/big");
+        assert_eq!(rank(locals(), Worker, Economy)[0], "l/tiny");
+        assert_eq!(rank(locals(), Architect, Economy)[0], "l/big");
+    }
+
+    #[test]
+    fn simple_work_stays_local_when_local_and_api_models_mix() {
+        let mixed = || {
+            vec![
+                local("l/small", 3),
+                api("a/cheap", 0.5, 100_000),
+                local("l/big", 30),
+                api("a/best", 9.0, 200_000),
+            ]
+        };
+        assert_eq!(rank(mixed(), Architect, Balanced)[0], "a/best");
+        assert_eq!(rank(mixed(), Worker, Balanced)[0], "l/small");
+        assert_eq!(rank(mixed(), Scout, Balanced)[0], "l/small");
+        assert_eq!(rank(mixed(), Architect, Economy)[0], "l/big");
+        assert_eq!(rank(mixed(), Worker, Performance)[0], "a/best");
+    }
+
+    #[test]
+    fn api_only_models_are_ranked_by_price() {
+        let apis = || vec![api("a/2", 2.0, 0), api("a/3", 1.0, 0), api("a/1", 3.0, 0)];
+        assert_eq!(rank(apis(), Worker, Balanced)[0], "a/2");
+        assert_eq!(rank(apis(), Scout, Balanced)[0], "a/3");
+        assert_eq!(rank(apis(), Architect, Economy)[0], "a/2");
+        assert_eq!(rank(apis(), Architect, Balanced), ["a/1", "a/2", "a/3"]);
+    }
+
+    #[test]
+    fn ties_break_by_name_and_small_sets_work() {
+        assert_eq!(
+            rank(vec![local("l/b", 0), local("l/a", 0)], Architect, Balanced),
+            ["l/a", "l/b"]
+        );
+        assert_eq!(rank(vec![local("l/only", 5)], Worker, Balanced), ["l/only"]);
+        assert!(rank(vec![], Worker, Balanced).is_empty());
+    }
+
+    #[test]
+    fn an_avoided_model_is_tried_last() {
+        let pinned = ["p/x".to_owned()];
+        let refs = |avoid| {
+            candidates(
+                vec!["a/1".to_owned(), "a/2".to_owned(), "p/x".to_owned()],
+                &pinned,
+                avoid,
+            )
+        };
+        assert_eq!(refs(None), ["a/1", "a/2", "p/x"]);
+        assert_eq!(refs(Some("a/1")), ["a/2", "p/x", "a/1"]);
+        assert_eq!(refs(Some("p/x")), ["a/1", "a/2", "p/x"]);
+        assert_eq!(refs(Some("z/none")), ["a/1", "a/2", "p/x"]);
+        assert_eq!(
+            candidates(vec!["a/1".to_owned()], &[], Some("a/1")),
+            ["a/1"]
+        );
+    }
 }
