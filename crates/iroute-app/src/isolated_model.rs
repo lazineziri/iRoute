@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use iroute_providers::{Capabilities, ChatRequest, ModelReply, Ollama};
+use iroute_providers::{Capabilities, CatalogEntry, ChatRequest, ModelReply, Ollama};
 use serde_json::{Value, json};
 
 use crate::{execution::RunError, sandbox::Docker};
@@ -16,6 +16,14 @@ impl IsolatedOllama {
 
     pub fn list(&self, timeout: Duration) -> Result<Vec<String>, RunError> {
         Ok(Ollama::decode_catalog(&self.call(
+            "/api/tags",
+            &Value::Null,
+            timeout,
+        )?)?)
+    }
+
+    pub fn catalog(&self, timeout: Duration) -> Result<Vec<CatalogEntry>, RunError> {
+        Ok(Ollama::decode_catalog_entries(&self.call(
             "/api/tags",
             &Value::Null,
             timeout,

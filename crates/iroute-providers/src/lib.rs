@@ -112,13 +112,22 @@ impl Ollama {
     }
 
     pub fn list(&self, timeout: Duration) -> Result<Vec<String>, ProviderError> {
-        Ok(self.tags(timeout)?.local_models())
+        Ok(names(self.catalog(timeout)?))
+    }
+
+    /// The local models with the size the server reports for each.
+    pub fn catalog(&self, timeout: Duration) -> Result<Vec<CatalogEntry>, ProviderError> {
+        Ok(self.tags(timeout)?.local_entries())
     }
 
     pub fn decode_catalog(bytes: &[u8]) -> Result<Vec<String>, ProviderError> {
+        Ok(names(Self::decode_catalog_entries(bytes)?))
+    }
+
+    pub fn decode_catalog_entries(bytes: &[u8]) -> Result<Vec<CatalogEntry>, ProviderError> {
         let data: Tags =
             serde_json::from_slice(bytes).map_err(|_| ProviderError::InvalidResponse)?;
-        Ok(data.local_models())
+        Ok(data.local_entries())
     }
 
     pub fn revision(
@@ -262,18 +271,34 @@ struct Tags {
 }
 
 impl Tags {
-    fn local_models(self) -> Vec<String> {
+    fn local_entries(self) -> Vec<CatalogEntry> {
         self.models
             .into_iter()
             .filter(|tag| !remote(&tag.remote_host, &tag.remote_model))
-            .map(|tag| tag.name)
+            .map(|tag| CatalogEntry {
+                name: tag.name,
+                size: tag.size,
+            })
             .collect()
     }
+}
+
+/// One model in a provider's listing. `size` is in bytes where the provider
+/// reports it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CatalogEntry {
+    pub name: String,
+    pub size: Option<u64>,
+}
+
+fn names(entries: Vec<CatalogEntry>) -> Vec<String> {
+    entries.into_iter().map(|entry| entry.name).collect()
 }
 
 #[derive(Deserialize)]
 struct Tag {
     name: String,
+    size: Option<u64>,
     digest: Option<String>,
     remote_host: Option<String>,
     remote_model: Option<String>,
@@ -423,5 +448,36 @@ fn body_error(error: io::Error) -> ProviderError {
         ProviderError::Timeout
     } else {
         ProviderError::Incomplete
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_entries_keep_the_size_and_drop_remote_models() {
+        let body = br#"{"models":[
+            {"name":"big","size":19000000000},
+            {"name":"small","size":400000000},
+            {"name":"unknown"},
+            {"name":"cloud","remote_host":"https://example.com","remote_model":"x"}]}"#;
+        let entries = Ollama::decode_catalog_entries(body).unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.name.as_str(), entry.size))
+                .collect::<Vec<_>>(),
+            [
+                ("big", Some(19_000_000_000)),
+                ("small", Some(400_000_000)),
+                ("unknown", None)
+            ]
+        );
+        assert_eq!(
+            Ollama::decode_catalog(body).unwrap(),
+            ["big", "small", "unknown"]
+        );
+        assert!(Ollama::decode_catalog_entries(b"not json").is_err());
     }
 }

@@ -4,8 +4,8 @@ use iroute_core::{
     Approval, Config, Effort, ModelPolicy, Position, Profile, Provider, is_model_ref,
 };
 use iroute_providers::{
-    ANTHROPIC_ENDPOINT, Anthropic, Capabilities, ChatRequest, ModelReply, OPENAI_ENDPOINT, Ollama,
-    OpenAi, ProviderError,
+    ANTHROPIC_ENDPOINT, Anthropic, Capabilities, CatalogEntry, ChatRequest, ModelReply,
+    OPENAI_ENDPOINT, Ollama, OpenAi, ProviderError,
 };
 use serde::Serialize;
 
@@ -41,6 +41,21 @@ impl Adapter {
             Self::Anthropic(adapter) => adapter.list(timeout)?,
         };
         Ok(models)
+    }
+
+    /// The provider's models with their size where it is known. Only local
+    /// providers report one.
+    pub(crate) fn catalog(&self, timeout: Duration) -> Result<Vec<CatalogEntry>, RunError> {
+        let sized = match self {
+            Self::Ollama(adapter) => adapter.catalog(timeout)?,
+            Self::IsolatedOllama(adapter) => adapter.catalog(timeout)?,
+            Self::OpenAi(_) | Self::Anthropic(_) => self
+                .list(timeout)?
+                .into_iter()
+                .map(|name| CatalogEntry { name, size: None })
+                .collect(),
+        };
+        Ok(sized)
     }
 
     fn model(&self, name: &str, timeout: Duration) -> Result<Capabilities, RunError> {
