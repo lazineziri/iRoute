@@ -17,6 +17,7 @@ path = "src/main.rs"
 coding = ["iroute-app/coding"]
 
 [dependencies]
+anstyle = "1"
 clap.workspace = true
 iroute-app.workspace = true
 iroute-core.workspace = true

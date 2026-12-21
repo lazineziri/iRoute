@@ -7,6 +7,8 @@ mod grammar;
 mod history_commands;
 mod model_commands;
 mod patch_approval;
+// Most of the renderer is first used by the session in the next change.
+#[allow(dead_code)]
 mod render;
 #[cfg(all(feature = "coding", any(target_os = "linux", target_os = "macos")))]
 mod repository_commands;

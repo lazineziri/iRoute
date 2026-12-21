@@ -394,14 +394,7 @@ fn write_line(text: &str) -> Result<(), Failure> {
     writeln!(io::stdout().lock(), "{}", terminal_text(text)).map_err(terminal_error)
 }
 
-pub(crate) fn terminal_text(text: &str) -> String {
-    text.chars()
-        .filter(|character| {
-            (!character.is_control() || matches!(character, '\n' | '\t'))
-                && !matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-        .collect()
-}
+pub(crate) use crate::render::terminal_text;
 
 #[cfg(test)]
 mod tests {
