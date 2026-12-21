@@ -78,7 +78,7 @@ impl From<Error> for Failure {
             Error::Local(error) => error.into(),
             Error::Provider(error) => {
                 let exit = chatgpt::provider_exit(error.code);
-                let mut message = error.message.to_owned();
+                let mut message = error.explained();
                 if let Some(status) = error.http_status {
                     message.push_str(&format!(" HTTP {status}."));
                 }

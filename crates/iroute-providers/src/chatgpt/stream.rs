@@ -69,7 +69,12 @@ pub(super) fn read(response: Response, max_text: usize) -> Result<StreamReply, E
             )
         })?;
         if let Some(code) = body["error"]["code"].as_str() {
-            return Err(Error::remote(Some(200), Some(code), id));
+            return Err(Error::remote(
+                Some(200),
+                Some(code),
+                body["error"]["message"].as_str(),
+                id,
+            ));
         }
         return Err(Error {
             request_id: id,
@@ -141,10 +146,13 @@ fn parse(stream: impl Read, max_text: usize, id: Option<String>) -> Result<Strea
                 text.push_str(delta);
             }
             Some("response.failed" | "error") => {
-                let code = event["response"]["error"]["code"]
-                    .as_str()
-                    .or_else(|| event["code"].as_str());
-                return Err(Error::remote(Some(200), code, id));
+                // A failed response carries its error under `response`; an
+                // error event carries the fields itself or in an `error`
+                // object.
+                let places = [&event["response"]["error"], &event["error"], &event];
+                let code = places.iter().find_map(|place| place["code"].as_str());
+                let text = places.iter().find_map(|place| place["message"].as_str());
+                return Err(Error::remote(Some(200), code, text, id));
             }
             Some("response.incomplete") => return Err(incomplete()),
             Some("response.completed") => {
@@ -206,6 +214,49 @@ mod tests {
             parse(delta.as_bytes(), 1, None).err().unwrap().code,
             "chatgpt_output_limit"
         );
+    }
+
+    #[test]
+    fn a_failure_without_a_known_code_keeps_what_openai_reported() {
+        let failure = |event: &str| {
+            parse(format!("data: {event}\n\n").as_bytes(), TEST_MAX_TEXT, None)
+                .err()
+                .unwrap()
+        };
+        // A failed response with a code iRoute has no name for.
+        let unnamed = failure(
+            r#"{"type":"response.failed","response":{"error":{"code":"new_plan_rule","message":"Plan usage needs the \u001b[31mnew\u202e consent."}}}"#,
+        );
+        assert_eq!(unnamed.code, "chatgpt_request_failed");
+        assert_eq!(
+            unnamed.detail.as_deref(),
+            Some("new_plan_rule: Plan usage needs the [31mnew consent.")
+        );
+        assert_eq!(
+            unnamed.explained(),
+            "The ChatGPT request did not complete. OpenAI reported: new_plan_rule: Plan usage needs the [31mnew consent."
+        );
+
+        // An error event that carries its fields in an `error` object.
+        let nested = failure(
+            r#"{"type":"error","error":{"code":"subscription_sharing_usage_limit_exceeded","message":"Limit reached"}}"#,
+        );
+        assert_eq!(nested.code, "chatgpt_usage_limit");
+        assert_eq!(nested.detail, None);
+        assert_eq!(nested.explained(), nested.message);
+
+        // No code at all: the message is what there is to show.
+        let bare = failure(r#"{"type":"error","message":"Something went wrong"}"#);
+        assert_eq!(bare.code, "chatgpt_request_failed");
+        assert_eq!(bare.detail.as_deref(), Some("Something went wrong"));
+
+        // Nothing reported: nothing is added, and a long message is cut.
+        assert_eq!(failure(r#"{"type":"response.failed"}"#).detail, None);
+        let long = failure(&format!(
+            r#"{{"type":"error","code":"x","message":"{}"}}"#,
+            "a".repeat(500)
+        ));
+        assert_eq!(long.detail.unwrap().len(), "x: ".len() + 200);
     }
 
     #[test]

@@ -37,6 +37,9 @@ pub struct Error {
     pub message: &'static str,
     pub http_status: Option<u16>,
     pub request_id: Option<String>,
+    /// What OpenAI reported for a failure iRoute has no name for, made safe
+    /// to print. Without it such a failure cannot be told from any other.
+    pub detail: Option<String>,
 }
 
 impl Error {
@@ -46,7 +49,38 @@ impl Error {
             message,
             http_status: None,
             request_id: None,
+            detail: None,
         }
+    }
+
+    /// The message, followed by what OpenAI reported when that is known.
+    pub fn explained(&self) -> String {
+        match &self.detail {
+            Some(detail) if detail.ends_with(['.', '!', '?']) => {
+                format!("{} OpenAI reported: {detail}", self.message)
+            }
+            Some(detail) => format!("{} OpenAI reported: {detail}.", self.message),
+            None => self.message.to_owned(),
+        }
+    }
+
+    /// The code and message of a remote error as printable ASCII, each cut
+    /// to 200 characters. The text comes from the network.
+    fn reported(code: Option<&str>, text: Option<&str>) -> Option<String> {
+        let parts: Vec<String> = [code, text]
+            .into_iter()
+            .flatten()
+            .map(|part| {
+                part.chars()
+                    .filter(|character| character.is_ascii_graphic() || *character == ' ')
+                    .take(200)
+                    .collect::<String>()
+                    .trim()
+                    .to_owned()
+            })
+            .filter(|part| !part.is_empty())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(": "))
     }
 
     fn invalid() -> Self {
@@ -67,7 +101,13 @@ impl Error {
         }
     }
 
-    fn remote(status: Option<u16>, code: Option<&str>, request_id: Option<String>) -> Self {
+    fn remote(
+        status: Option<u16>,
+        code: Option<&str>,
+        text: Option<&str>,
+        request_id: Option<String>,
+    ) -> Self {
+        let reported = Self::reported(code, text);
         let (code, message) = match code {
             Some(
                 "invalid_grant"
@@ -137,6 +177,7 @@ impl Error {
             message,
             http_status: status,
             request_id,
+            detail: reported.filter(|_| code == "chatgpt_request_failed"),
         }
     }
 }
@@ -577,7 +618,10 @@ impl ChatGpt {
                 .as_str()
                 .or_else(|| data["error"].as_str())
         });
-        Err(Error::remote(Some(status), code, request_id))
+        let text = data
+            .as_ref()
+            .and_then(|data| data["error"]["message"].as_str());
+        Err(Error::remote(Some(status), code, text, request_id))
     }
 }
 
