@@ -44,14 +44,14 @@ See the [release guide](RELEASE.md) for native packages, checksum verification, 
 | `iroute config get <key> [--effective]` | Effective value for a dotted key |
 | `iroute config explain <key>` | Setting history with its source and any applied policy adjustment |
 | `iroute config validate` | Validate each loaded configuration layer and the effective result |
-| `iroute setup`, `iroute setup --check` | Guide project and provider setup, or run read-only diagnostics. |
+| `iroute setup`, `iroute setup --check` | Guide project and provider setup, or run read-only diagnostics that end with the setup checklist. |
 | `iroute sessions list`, `show`, `resume`, `delete` | Manage this project's saved terminal sessions and run references. |
 | `iroute tasks list`, `show`, `graph` | Inspect journaled task states and dependencies for a project run. |
 | `iroute permissions show`, `set`, `explain` | Inspect the effective policy, set scoped preferences, and see tool requirements. |
 | `iroute plan "goal" [--patch proposal.diff] [--output plan.json]` | Save a report or patch plan in the project journal and optionally export its JSON. |
 | `iroute apply [plan-id] --preview` | Check a saved patch plan against the workspace and display the diff and file hashes. |
 | `iroute apply [plan-id]` | Show a single-file patch and request approval before applying it on macOS or Linux. |
-| `iroute run "goal" [--slot worker] [--verify-with architect]` | Run a bounded model task and optionally ask a second slot to review the verified draft. |
+| `iroute run "goal" [--slot worker] [--verify-with architect]` | Run a bounded model task. iRoute picks the slot and effort from the goal unless you name them, and a second slot reviews the verified draft when the goal is high risk or you ask for it. |
 | `iroute run "goal" --input notes.txt --reuse` | Reuse an eligible verified local JSON report or run normal local inference. |
 | `iroute run "goal" --tool source-summary --input notes.txt` | Count lines and bytes and verify a source excerpt without involving a model. |
 | `iroute run "goal" --tool cargo-test --image sha256:…` | Approve a fixed offline Cargo build and test command in a local Docker sandbox. |
@@ -116,7 +116,53 @@ iRoute starts the pinned image with Docker networking disabled, a read-only file
 
 ### Route work across model positions
 
-`architect`, `executor`, `worker` and `scout` are available independently. `run` uses `worker` by default, and `--slot` selects another position. Bind an installed model with `iroute slots set worker --model ollama/<model-id>`. A binding can include ordered `--fallback` flags or select `auto` to discover and rank eligible models. The `manual` profile requires an explicit binding and disables automatic fallback. Effort sets generation limits independently of provider reasoning.
+`architect`, `executor`, `worker` and `scout` are available independently. Bind an installed model with `iroute slots set worker --model ollama/<model-id>`. A binding can include ordered `--fallback` flags or select `auto` to discover and rank eligible models. The `manual` profile requires an explicit binding and disables automatic fallback. Effort sets generation limits independently of provider reasoning.
+
+#### How a goal picks its slot and effort
+
+iRoute makes one routing decision for each goal. Fixed rules read the goal's wording, in this order, and the first rule that matches decides:
+
+| Rule | Goal contains | Slot | Effort | Complexity |
+| --- | --- | --- | --- | --- |
+| change | fix, implement, refactor, debug, patch, migrate, rewrite | executor | high | 3 |
+| review | review, audit, assess, evaluate, design, architecture, compare, "root cause", security, vulnerability | architect | high | 3 |
+| explain | explain, describe, document, "how does", "write tests" | worker | medium | 2 |
+| summary | summarize, summarise, extract, list, count, "what is" | worker | low | 1 |
+| general | anything else | worker | medium | 2 |
+
+The rules match English words. A goal in another language gets the general route.
+
+- **Risk** is high when the goal names security, a vulnerability, a credential, a secret, a password, auth or authentication, production, or a delete, and for `iroute review --focus security`. Otherwise it is low, or medium for a change or a review.
+- **Complexity** goes up by one when the input fills more than half of the input limit and by one when the risk is high. At 4 or more the effort goes up one level.
+- **The slot** follows the task unless you pass `--slot` or use the `manual` profile.
+- **The effort** follows the task while the effort setting is `auto`, which is the default. A level you set with `iroute effort set`, `--effort` or `/effort` is used as it is.
+
+Before a run starts, iRoute shows what it decided:
+
+```text
+Task   review · complexity 4 · risk high
+Route  architect → ollama/<model-id> · effort max
+```
+
+With `--json`, the same decision is in `data.task_route`. `iroute review` is routed the same way. Batched review, the `code` commands and the ChatGPT preview keep their own slot, and no rule routes to `scout`.
+
+#### How `auto` slots choose a model
+
+A slot set to `auto` ranks the available models by the slot's role. API models come first, by price and then context size, and local models follow, by size on disk. API models take part only in a run that allows remote providers.
+
+| Slot | Default | `performance` | `economy` |
+| --- | --- | --- | --- |
+| architect, executor | first in the order | first | strongest local model, or the middle of the order when there is none |
+| worker | middle of the local models, or of the whole order when there is no local model | first | weakest local model, or the last in the order |
+| scout | weakest local model, or the last in the order | same | same |
+
+With one model available, every slot resolves to it and only the effort varies. The setup checklist says so.
+
+#### The check on high-risk goals
+
+A goal with high risk is reviewed by a second slot, as if you had passed `--verify-with`. The reviewing slot is `architect`, or `executor` when the goal itself went to `architect`. With `auto` slots it takes a different model from the one that wrote the draft when one is available. When it is the same model, the output says so. The rules of `--verify-with` apply: the run needs a budget for two model calls, each call gets half of the limits, and a rejected draft is not published.
+
+The automatic check does not run under the `manual` profile, with `--reuse`, or when you pass `--verify-with` yourself. It applies to goals, not to `iroute review`.
 
 Explicitly request a second pass with `--verify-with architect` or another position. The draft passes the deterministic verifier before review. The review receives the goal, input and verified draft, and publication requires its acceptance. Each phase reserves half of the token and spending ceilings, shares the wall-time deadline, and records its own provider, model, slot and usage. Fallback happens during preflight, before a model receives the task.
 
@@ -242,7 +288,20 @@ After each model call, iRoute verifies citations against the source snapshot and
 
 ### Use the terminal session
 
-Run `iroute` from your project folder. Type a goal to run a report, `/context src` to preview repository context, `/review src` to review it, `/patch` to inspect the latest patch plan, `/apply` to review and approve it, or `/resume` to continue an interrupted run. `/help` lists available commands. Use the standalone `review` or `run` command for explicit remote inference authorization.
+Run `iroute` from your project folder. The session opens with the setup checklist and the four slots:
+
+```text
+iRoute  ~/work/project  ·  balanced · effort auto
+Setup   ✓ project   ✓ ollama · 3 models
+Slots   architect  auto        executor  auto
+        worker     auto        scout     auto
+```
+
+The session asks local providers for their models to fill in the checklist, and contacts no remote service. When a goal could not run, the session says why. If guided setup can fix it, the session offers to run it there, and `/setup` runs it at any time. `iroute status`, `iroute doctor` and `iroute setup --check` end with the same checklist without contacting a provider, so they show a local provider as not checked.
+
+Type a goal to run a report, `/context src` to preview repository context, `/review src` to review it, `/patch` to inspect the latest patch plan, `/apply` to review and approve it, or `/resume` to continue an interrupted run. `/help` lists available commands. The arrow keys recall and edit earlier lines for the length of the session. A session goal runs on local providers. Use the standalone `review` or `run` command for explicit remote inference authorization.
+
+While a run works, the current step is one line with the seconds it has taken. A step that took a second or more stays on screen when it completes, and `--verbose` keeps every step. On a terminal the output uses colour and symbols. `--no-color` or the `NO_COLOR` environment variable turns colour off, and a locale without UTF-8 turns the symbols into ASCII. Piped output and `--json` are plain and unchanged by any of this.
 
 In an initialized project, iRoute saves the session's `/profile`, `/effort`, and `/reasoning` overrides and its run references. Run `iroute sessions resume` to reopen the latest session or pass an ID from `iroute sessions list`. Confirm deletion with `iroute sessions delete SESSION_ID --confirm`. Run artifacts and checkpoints stay in project history.
 
@@ -600,13 +659,13 @@ By default iRoute discovers the nearest ancestor with `.iroute/config.toml` or a
 
 Every config file declares `schema_version = 1`. Edit `.iroute/config.toml` for project settings or `.iroute/config.local.toml` for local overrides. Tables merge by key and arrays replace lower-priority arrays. Use `iroute config show --effective` to see the supported settings and their current values.
 
-Effective settings start with compiled defaults, then load the user, project and project-local files. The `IROUTE_PROFILE`, `IROUTE_EFFORT` and `IROUTE_REASONING` environment variables override file settings. Terminal session settings override the environment, and the corresponding CLI flags take precedence over session settings. Mandatory policy applies last. In this build the policy caps the requested sandbox at `workspace-write` and disables tool network access. Use the Cargo tool's dry-run to check readiness for a specific local Docker image.
+Effective settings start with compiled defaults, then load the user, project and project-local files. The default effort is `auto`, which follows the task. The `IROUTE_PROFILE`, `IROUTE_EFFORT` and `IROUTE_REASONING` environment variables override file settings. Terminal session settings override the environment, and the corresponding CLI flags take precedence over session settings. Mandatory policy applies last. In this build the policy caps the requested sandbox at `workspace-write` and disables tool network access. Use the Cargo tool's dry-run to check readiness for a specific local Docker image.
 
 Reasoning names are retained as requests and validated by the execution adapter. A credential reference uses `credential-store:<identifier>`. Config inspection redacts its identifier. Provider URLs with embedded user information, queries or fragments are rejected.
 
 ### Machine output and exit codes
 
-With `--json`, stdout contains one versioned response, including for help and argument errors. Diagnostics go to stderr.
+With `--json`, stdout contains one versioned response, including for help and argument errors. Diagnostics go to stderr. A run's response carries the routing decision in `data.task_route`, and `iroute status`, `iroute doctor` and `iroute setup --check` carry the setup checklist in `data.readiness`.
 
 ```json
 {"schema_version":1,"status":"ok","data":{"valid":true}}

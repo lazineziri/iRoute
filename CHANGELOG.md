@@ -11,6 +11,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - iRoute is now a local Rust command-line tool. The `iroute` binary replaces
   the .NET server runtime. See the [README](README.md) for the commands and
   the [release guide](RELEASE.md) for packages, installation, and upgrades.
+- The default effort is `auto`. It follows the task: low for a summary, medium
+  for an explanation, high for a review or a change. A fixed level set with
+  `iroute effort set` is used as it is.
+- `iroute run` and a goal typed in the session no longer always use the
+  `worker` slot. Pass `--slot`, or use the `manual` profile, to choose it
+  yourself.
+- Guided setup leaves the worker model and the effort on `auto` unless you
+  choose them.
 
 ### Added
 
@@ -28,6 +36,20 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   evaluation. See the [roadmap](ROADMAP.md).
 - A release script that builds native bundles with checksums, an optional
   publisher signature, and a reproducibility check.
+- A setup check. The terminal session opens with a checklist of the project,
+  its providers and the four slots, says why a goal could not run, and offers
+  guided setup. `/setup` runs it inside the session. `iroute status`,
+  `iroute doctor` and `iroute setup --check` end with the same checklist and
+  report it as `readiness` with `--json`.
+- Task-based routing. Each goal gets one routing decision from fixed rules:
+  the slot and effort follow the task, and the decision is shown before the
+  run and reported as `task_route` with `--json`. A high-risk goal is reviewed
+  by a second slot under the rules of `--verify-with`.
+- Role-aware `auto` slots. `architect` and `executor` take the strongest
+  available model, `worker` a middle one and `scout` the smallest.
+- A styled terminal session: colour and symbols on a terminal, a live progress
+  line, and arrow-key history. Piped output and `--json` stay plain.
+  `--no-color` and `NO_COLOR` turn colour off.
 
 ### Removed
 
