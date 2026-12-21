@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose an improvement to iRoute behavior, contracts, or operations
+description: Propose an improvement to iRoute commands, behavior, or output
 title: "[Feature]: "
 labels: [enhancement, triage]
 body:
@@ -7,7 +7,7 @@ body:
     id: problem
     attributes:
       label: Problem
-      description: Describe the adopter or operator problem without prescribing an implementation.
+      description: Describe the user problem without prescribing an implementation.
     validations:
       required: true
   - type: textarea
@@ -21,7 +21,7 @@ body:
     id: constraints
     attributes:
       label: Constraints and tradeoffs
-      description: Include compatibility, security, privacy, cost, latency, migration, and provider-boundary impact.
+      description: Include compatibility, security, privacy, cost, latency, migration, and provider impact.
   - type: textarea
     id: alternatives
     attributes:
@@ -31,7 +31,7 @@ body:
     attributes:
       label: Checks
       options:
-        - label: I searched existing issues, pull requests, and ADRs.
+        - label: I searched existing issues, pull requests, and the roadmap.
           required: true
         - label: I have not included confidential information or credentials.
           required: true

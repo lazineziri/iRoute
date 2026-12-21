@@ -1,0 +1,206 @@
+name: package
+
+# Builds one release bundle per target with scripts/release.py, wraps those
+# verified bundles for npm and PyPI, and installs the results on every target.
+# Called by ci.yml for pull requests and by release.yml for tags.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to build. Empty builds the ref that called this workflow.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # release.py compiles from a temporary copy of the sources, so a
+  # rust-toolchain.toml would not reach the build. The environment does.
+  RUSTUP_TOOLCHAIN: '1.100.0'
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            deployment_target: '11.0'
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            deployment_target: '10.12'
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Install the Rust toolchain (macOS)
+        if: runner.os == 'macOS'
+        env:
+          DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUSTUP_TOOLCHAIN}" --profile minimal
+          echo "MACOSX_DEPLOYMENT_TARGET=${DEPLOYMENT_TARGET}" >> "${GITHUB_ENV}"
+
+      - uses: actions/setup-python@v7
+        if: runner.os == 'macOS'
+        with:
+          python-version: '3.12'
+
+      # The manylinux image fixes the glibc floor at 2.28. It ships neither
+      # Rust nor a default python3 new enough for the release script.
+      - name: Install the Rust toolchain (manylinux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain "${RUSTUP_TOOLCHAIN}"
+          echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+          echo "/opt/python/cp312-cp312/bin" >> "${GITHUB_PATH}"
+
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+
+      - name: Build, verify and smoke-test the bundle
+        run: python3 scripts/release.py build --offline --check-reproducible
+
+      - name: Check the bundle target and platform floor
+        env:
+          TARGET: ${{ matrix.target }}
+          DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
+        run: |
+          set -euo pipefail
+          bundle="$(ls -d dist/iroute-*-"${TARGET}")"
+          tar -xzOf "${bundle}/$(basename "${bundle}").tar.gz" iroute > "${RUNNER_TEMP}/iroute"
+          if [[ "${RUNNER_OS}" == "Linux" ]]; then
+            newest="$(objdump -T "${RUNNER_TEMP}/iroute" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
+            echo "Newest glibc symbol version: ${newest}"
+            [[ "$(printf '%s\n' "GLIBC_2.28" "${newest}" | sort -V | tail -n 1)" == "GLIBC_2.28" ]]
+          else
+            # Parsed from a variable, not a pipe: an early exit on the reading
+            # side of a pipe would fail the step under pipefail.
+            build="$(xcrun vtool -show-build "${RUNNER_TEMP}/iroute")"
+            minimum="$(awk '$1 == "minos" || $1 == "version" {print $2; exit}' <<< "${build}")"
+            echo "Minimum macOS version: ${minimum}"
+            [[ "${minimum}" == "${DEPLOYMENT_TARGET}" ]]
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: package
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundle-*
+          path: bundles
+          merge-multiple: true
+
+      - name: Build the npm package and the wheels
+        run: |
+          set -euo pipefail
+          [[ "$(find bundles -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 4 ]]
+          python3 scripts/package.py npm bundles/*/ --out out/npm
+          for bundle in bundles/*/; do
+            python3 scripts/package.py wheel "${bundle}" --out out/wheels
+          done
+          tar -xzOf out/npm/*.tgz package/package.json \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])' > out/version.txt
+          cat out/version.txt
+          ls -l out/npm out/wheels
+
+      - name: Check the wheel metadata
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/twine"
+          "${RUNNER_TEMP}/twine/bin/pip" install --quiet twine
+          "${RUNNER_TEMP}/twine/bin/twine" check --strict out/wheels/*.whl
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  install-test:
+    name: install (${{ matrix.runner }})
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: out
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install from npm and from pip, and run the result
+        run: |
+          set -euo pipefail
+          version="$(cat out/version.txt)"
+
+          check() {
+            "$1" version --json | python3 -c '
+          import json, sys
+          answer = json.load(sys.stdin)
+          assert answer["status"] == "ok" and answer["data"]["version"] == sys.argv[1], answer
+          ' "${version}"
+            (cd "$(mktemp -d)" && "$1" setup --check --json) | python3 -c '
+          import json, sys
+          answer = json.load(sys.stdin)
+          assert answer["status"] == "ok", answer
+          '
+          }
+
+          npm install -g out/npm/*.tgz
+          check "$(command -v iroute)"
+          npm uninstall -g @iroute-dev/cli
+
+          python3 -m venv "${RUNNER_TEMP}/venv"
+          "${RUNNER_TEMP}/venv/bin/pip" install --pre --no-index --find-links out/wheels iroute
+          check "${RUNNER_TEMP}/venv/bin/iroute"

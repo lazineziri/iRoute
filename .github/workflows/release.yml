@@ -1,271 +1,356 @@
 name: release
 
+# Pushing a signed tag v<version> builds, packages, install-tests and
+# publishes that version. A manual run does the same for a tag that already
+# exists, so a release that failed partway can be finished from a corrected
+# workflow without moving the tag.
+#
+# The tag is verified once, by the check job, which hands every later job the
+# commit it verified. Jobs that hold publishing rights check out that commit
+# and nothing else. The GitHub release is published first and is the
+# reference: a later run for the same version must build the same files
+# before it may publish anything, and each publish job skips what its
+# registry already holds.
+
 on:
   push:
-    tags: ['v*.*.*']
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without the v prefix. Its signed tag must already exist.
+        required: true
+        type: string
+      registry:
+        description: What to publish
+        required: true
+        type: choice
+        default: verify-only
+        options: [verify-only, all, crates, npm, pypi]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # One key per version whichever way the run started, so a tag push and a
+  # manual run for the same version never publish at the same time.
+  group: release-${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.version) }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 env:
-  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-  DOTNET_NOLOGO: '1'
-  NUGET_XMLDOC_MODE: skip
+  RUSTUP_TOOLCHAIN: '1.100.0'
 
 jobs:
-  verify:
-    name: verify-release
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:18.4-alpine
-        env:
-          POSTGRES_DB: iroute_tests
-          POSTGRES_USER: iroute_test
-          POSTGRES_PASSWORD: ci-only-password
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U iroute_test -d iroute_tests"
-          --health-interval 5s --health-timeout 3s --health-retries 20
-    env:
-      IROUTE_POSTGRES_TEST_CONNECTION: Host=127.0.0.1;Port=5432;Database=iroute_tests;Username=iroute_test;Password=ci-only-password
+  check:
+    name: check the release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
-      channel: ${{ steps.metadata.outputs.channel }}
-      version: ${{ steps.metadata.outputs.version }}
+      version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Verify release metadata and tag
-        id: metadata
-        shell: bash
+      # Values that a person or a tag name supplies reach the shell through
+      # the environment, never through template interpolation.
+      - name: Check the signed release tag
+        id: tag
         env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="$(jq -r '.version' release.json)"
-          channel="$(jq -r '.channel' release.json)"
-          notes="$(jq -r '.releaseNotes' release.json)"
-          release_date="$(jq -r '.releaseDate // empty' release.json)"
 
-          [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
-          [[ "${channel}" =~ ^[a-z][a-z0-9-]*$ ]]
-          test "${notes}" = "docs/releases/${version}.md"
-          test -f "${notes}"
-
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            [[ "${release_date}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
-            test "${GITHUB_REF_NAME}" = "v${version}"
-            test "$(git cat-file -t "${GITHUB_REF_NAME}")" = tag
-            tag_object="$(git rev-parse "${GITHUB_REF_NAME}^{tag}")"
-            verified="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_object}" --jq '.verification.verified')"
-            test "${verified}" = true
+          # A manual run belongs on the default branch. This catches a run
+          # started from the wrong branch by mistake; it cannot stop someone who
+          # edits this file on their own branch, which is what the deployment
+          # branch rules on the publishing environments are for.
+          if [[ "${EVENT}" != "push" && "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            echo "Refusing to release: a manual run must start from ${DEFAULT_BRANCH}, not ${GITHUB_REF}." >&2
+            exit 1
           fi
 
+          if [[ "${EVENT}" == "push" ]]; then
+            version="${REF_NAME#v}"
+          else
+            version="${INPUT_VERSION}"
+          fi
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            echo "Refusing to release ${version}: expected X.Y.Z or X.Y.Z-(alpha|beta|rc).N." >&2
+            exit 1
+          fi
+
+          tag="refs/tags/v${version}"
+          # actions/checkout can leave an annotated tag pointing straight at its
+          # commit; fetch the tag object itself before judging it.
+          if ! git fetch --quiet --force origin "+${tag}:${tag}"; then
+            echo "Refusing to release: tag v${version} does not exist." >&2
+            exit 1
+          fi
+          if [[ "$(git cat-file -t "${tag}")" != "tag" ]]; then
+            echo "Refusing to release: v${version} is lightweight, not an annotated release tag." >&2
+            exit 1
+          fi
+          verified="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/$(git rev-parse "${tag}")" \
+            --jq '.verification.verified')"
+          if [[ "${verified}" != "true" ]]; then
+            echo "Refusing to release: the signature on v${version} is not verified by GitHub." >&2
+            exit 1
+          fi
+
+          commit="$(git rev-parse "${tag}^{commit}")"
+          git fetch --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
+          if ! git merge-base --is-ancestor "${commit}" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
+            echo "Refusing to release: v${version} is not on ${DEFAULT_BRANCH}." >&2
+            exit 1
+          fi
+
+          workspace_version="$(git show "${commit}:Cargo.toml" | python3 -c '
+          import sys, tomllib
+          print(tomllib.loads(sys.stdin.read())["workspace"]["package"]["version"])
+          ')"
+          if [[ "${workspace_version}" != "${version}" ]]; then
+            echo "Refusing to release: the tag says ${version}, Cargo.toml says ${workspace_version}." >&2
+            exit 1
+          fi
+
+          echo "Releasing v${version} at ${commit}"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "channel=${channel}" >> "${GITHUB_OUTPUT}"
-          echo "notes=${notes}" >> "${GITHUB_OUTPUT}"
+          echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
 
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-          cache: true
-          cache-dependency-path: Directory.Packages.props
+  package:
+    name: package
+    needs: check
+    uses: ./.github/workflows/package.yml
+    with:
+      ref: ${{ needs.check.outputs.commit }}
 
-      - name: Restore
-        run: dotnet restore iRoute.slnx
-      - name: Verify formatting
-        run: dotnet format iRoute.slnx --verify-no-changes --severity warn --no-restore
-      - name: Build
-        run: dotnet build iRoute.slnx --configuration Release --no-restore
-      - name: Test
-        run: dotnet test --solution iRoute.slnx --configuration Release --no-build
-
-      - name: Build release artifacts
-        shell: bash
-        env:
-          VERSION: ${{ steps.metadata.outputs.version }}
-          NOTES: ${{ steps.metadata.outputs.notes }}
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/release
-          dotnet pack iRoute.slnx \
-            --configuration Release \
-            --no-build \
-            --output artifacts/release
-
-          packages=(iRoute.Common iRoute.Services iRoute.Data iRoute.Core iRoute)
-          for package in "${packages[@]}"; do
-            test -f "artifacts/release/${package}.${VERSION}.nupkg"
-          done
-          test "$(find artifacts/release -maxdepth 1 -type f -name '*.nupkg' | wc -l | tr -d ' ')" -eq 5
-
-          git archive \
-            --format=tar.gz \
-            --prefix="iroute-${VERSION}/" \
-            --output="artifacts/release/iroute-${VERSION}-source.tar.gz" \
-            HEAD
-          cp "${NOTES}" artifacts/release/RELEASE_NOTES.md
-          (
-            cd artifacts/release
-            find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 \
-              | sort -z \
-              | xargs -0 sha256sum > SHA256SUMS
-          )
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: iroute-release-${{ steps.metadata.outputs.version }}
-          path: artifacts/release/
-          if-no-files-found: error
-          retention-days: 14
-
-  container:
-    name: verify-container
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:18.4-alpine
-        env:
-          POSTGRES_DB: iroute
-          POSTGRES_USER: iroute
-          POSTGRES_PASSWORD: ci-only-password
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U iroute -d iroute"
-          --health-interval 5s --health-timeout 3s --health-retries 20
+  github-release:
+    name: publish the GitHub release
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
-      - name: Build release image
-        shell: bash
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundle-*
+          path: bundles
+          merge-multiple: true
+      - name: Assemble and verify the release files
         run: |
           set -euo pipefail
-          version="$(jq -r '.version' release.json)"
-          docker build --file deploy/Dockerfile --target runtime \
-            --build-arg "VERSION=${version}" --build-arg "REVISION=${GITHUB_SHA}" \
-            --tag "iroute-release:${GITHUB_SHA}" .
-      - name: Verify SQLite runtime
-        uses: ./.github/actions/smoke-runtime
-        with:
-          image: iroute-release:${{ github.sha }}
-      - name: Verify PostgreSQL API and worker
-        uses: ./.github/actions/smoke-runtime
-        with:
-          image: iroute-release:${{ github.sha }}
-          provider: Postgres
-          connection-string: Host=host.docker.internal;Port=5432;Database=iroute;Username=iroute;Password=ci-only-password
+          mkdir release
+          cp bundles/*/*.tar.gz release/
+          cat bundles/*/SHA256SUMS | sort -k 2 > release/SHA256SUMS
+          [[ "$(find release -name '*.tar.gz' | wc -l)" -eq 4 ]]
+          python3 scripts/release.py verify release
+      # SHA256SUMS is uploaded last, so its presence means the release is
+      # complete. A complete release is never replaced: this run must have
+      # built the same files, or it stops before anything is published.
+      - name: Compare with the published release, or publish it
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+          PUBLISH: ${{ github.event_name == 'push' || inputs.registry != 'verify-only' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
 
-  publish-nuget:
-    name: publish-nuget
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [verify, container]
-    runs-on: ubuntu-latest
+          current="$(gh api "repos/${GITHUB_REPOSITORY}/commits/tags/${tag}" --jq '.sha')"
+          if [[ "${current}" != "${COMMIT}" ]]; then
+            echo "Refusing to release: ${tag} now names ${current}, not the verified ${COMMIT}." >&2
+            exit 1
+          fi
+
+          if assets="$(gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"; then
+            if grep -qx 'SHA256SUMS' <<< "${assets}"; then
+              mkdir published
+              gh release download "${tag}" --repo "${GITHUB_REPOSITORY}" --pattern SHA256SUMS --dir published
+              if ! cmp -s published/SHA256SUMS release/SHA256SUMS; then
+                echo "Refusing to continue: this build differs from the files already published for ${tag}." >&2
+                echo "Re-run the failed jobs of the original run, or release a new version." >&2
+                diff published/SHA256SUMS release/SHA256SUMS >&2 || true
+                exit 1
+              fi
+              echo "This build matches the published release for ${tag}."
+              exit 0
+            fi
+            echo "The release for ${tag} exists without SHA256SUMS: an earlier upload did not finish."
+          elif [[ "${PUBLISH}" == "true" ]]; then
+            flags=(--verify-tag --title "iRoute ${VERSION}")
+            flags+=(--notes "See CHANGELOG.md for what changed and RELEASE.md for how to verify and install a bundle.")
+            if [[ "${VERSION}" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "${tag}" --repo "${GITHUB_REPOSITORY}" "${flags[@]}"
+          fi
+
+          if [[ "${PUBLISH}" != "true" ]]; then
+            echo "verify-only: nothing is uploaded."
+            exit 0
+          fi
+          gh release upload "${tag}" --repo "${GITHUB_REPOSITORY}" --clobber release/*.tar.gz
+          gh release upload "${tag}" --repo "${GITHUB_REPOSITORY}" --clobber release/SHA256SUMS
+
+  publish-pypi:
+    name: publish to PyPI
+    needs: [check, package, github-release]
+    if: github.event_name == 'push' || inputs.registry == 'all' || inputs.registry == 'pypi'
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: nuget
+    environment: pypi
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: iroute-release-${{ needs.verify.outputs.version }}
-          path: artifacts/release
-      - uses: actions/setup-dotnet@v6
+          name: packages
+          path: out
+      # Third-party actions that run with id-token: write are pinned to a
+      # commit. Dependabot proposes the updates.
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          dotnet-version: '10.0.x'
-      - uses: NuGet/login@v1
-        id: login
-        with:
-          user: ${{ vars.NUGET_USER }}
-      - name: Publish packages in dependency order
-        shell: bash
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
-        run: |
-          set -euo pipefail
-          packages=(iRoute.Common iRoute.Services iRoute.Data iRoute.Core iRoute)
-          for package in "${packages[@]}"; do
-            dotnet nuget push "artifacts/release/${package}.${VERSION}.nupkg" \
-              --api-key "${NUGET_API_KEY}" \
-              --source https://api.nuget.org/v3/index.json \
-              --skip-duplicate
-          done
+          packages-dir: out/wheels
+          skip-existing: true
 
-  publish-container:
-    name: publish-container
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [verify, container]
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  publish-npm:
+    name: publish to npm
+    needs: [check, package, github-release]
+    if: github.event_name == 'push' || inputs.registry == 'all' || inputs.registry == 'npm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: npm
     permissions:
       contents: read
-      packages: write
+      id-token: write
     steps:
+      # Both the registry check and the tarball come from the verified commit.
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: deploy/Dockerfile
-          target: runtime
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/iroute:${{ needs.verify.outputs.version }}
-            ghcr.io/${{ github.repository_owner }}/iroute:${{ needs.verify.outputs.channel }}
-          build-args: |
-            VERSION=${{ needs.verify.outputs.version }}
-            REVISION=${{ github.sha }}
-          cache-from: type=gha,scope=release
-          cache-to: type=gha,mode=max,scope=release
-          provenance: mode=max
-          sbom: true
-
-  publish-github:
-    name: publish-github-release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [verify, publish-nuget, publish-container]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
+          ref: ${{ needs.check.outputs.commit }}
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: iroute-release-${{ needs.verify.outputs.version }}
-          path: artifacts/release
-      - name: Create immutable GitHub prerelease
-        shell: bash
+          name: packages
+          path: out
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Publish the package unless npm already has it
         env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail
-          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "Release ${GITHUB_REF_NAME} already exists; leaving it immutable."
-            exit 0
+
+          required="11.5.1"
+          current="$(npm --version)"
+          if [[ "$(printf '%s\n' "${required}" "${current}" | sort -V | sed -n '1p')" != "${required}" ]]; then
+            echo "npm ${current} is older than ${required}, which trusted publishing needs." >&2
+            exit 1
           fi
-          gh release create "${GITHUB_REF_NAME}" \
-            artifacts/release/*.nupkg \
-            artifacts/release/*-source.tar.gz \
-            artifacts/release/RELEASE_NOTES.md \
-            artifacts/release/SHA256SUMS \
-            --repo "${GITHUB_REPOSITORY}" \
-            --verify-tag \
-            --prerelease \
-            --title "iRoute ${GITHUB_REF_NAME#v}" \
-            --notes-file artifacts/release/RELEASE_NOTES.md
+
+          state="$(python3 scripts/registry_state.py npm @iroute-dev/cli "${VERSION}")"
+          case "${state}" in
+            published)
+              echo "::notice::@iroute-dev/cli ${VERSION} is already on npm. Nothing to publish."
+              exit 0
+              ;;
+            new-package)
+              echo "::notice::@iroute-dev/cli is not on npm yet. Publish the tarball from this run by hand once; see 'First release of a new package' in RELEASE.md."
+              exit 0
+              ;;
+            new-version)
+              ;;
+            *)
+              echo "Unexpected registry state: ${state}" >&2
+              exit 1
+              ;;
+          esac
+
+          dist_tag="latest"
+          if [[ "${VERSION}" == *-* ]]; then
+            dist_tag="next"
+          fi
+          npm publish out/npm/*.tgz --access public --tag "${dist_tag}"
+
+  publish-crates:
+    name: publish to crates.io
+    needs: [check, package, github-release]
+    if: github.event_name == 'push' || inputs.registry == 'all' || inputs.registry == 'crates'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: crates
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # cargo publishes from a working tree: the verified commit, which also
+      # supplies the registry check.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+          persist-credentials: false
+      # One crate at a time, in dependency order, so a release that stopped
+      # after some crates can finish the rest.
+      - name: Decide which crates still need publishing
+        id: plan
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          pending=()
+          for crate in iroute-core iroute-storage iroute-providers iroute-app iroute; do
+            state="$(python3 scripts/registry_state.py crates "${crate}" "${VERSION}")"
+            case "${state}" in
+              published)
+                echo "${crate} ${VERSION} is already on crates.io."
+                ;;
+              new-version)
+                pending+=("${crate}")
+                ;;
+              new-package)
+                echo "::notice::${crate} is not on crates.io yet. Publish the crates by hand once; see 'First release of a new package' in RELEASE.md."
+                pending=()
+                break
+                ;;
+              *)
+                echo "Unexpected registry state for ${crate}: ${state}" >&2
+                exit 1
+                ;;
+            esac
+          done
+          echo "crates=${pending[*]}" >> "${GITHUB_OUTPUT}"
+      - name: Install the Rust toolchain
+        if: steps.plan.outputs.crates != ''
+        run: rustup toolchain install "${RUSTUP_TOOLCHAIN}" --profile minimal
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        if: steps.plan.outputs.crates != ''
+        id: auth
+      - name: Publish the pending crates
+        if: steps.plan.outputs.crates != ''
+        env:
+          CRATES: ${{ steps.plan.outputs.crates }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          set -euo pipefail
+          for crate in ${CRATES}; do
+            cargo publish -p "${crate}" --locked
+          done

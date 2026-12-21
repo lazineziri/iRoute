@@ -11,20 +11,18 @@ body:
     id: version
     attributes:
       label: iRoute version
-      description: Use a tag or full commit SHA.
-      placeholder: 0.1.0-alpha.4 or full commit SHA
+      description: Paste the output of `iroute version`, or give a full commit SHA.
+      placeholder: iroute 0.1.0 (macos/aarch64) or full commit SHA
     validations:
       required: true
   - type: dropdown
-    id: deployment
+    id: install
     attributes:
-      label: Deployment profile
+      label: Install method
       options:
-        - Local source
-        - SQLite container
-        - PostgreSQL Compose
-        - Kubernetes
-        - Runtime or CLI only
+        - Release bundle
+        - Built from source
+        - Built from source with the coding feature
         - Other
     validations:
       required: true
@@ -32,14 +30,14 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: OS, architecture, .NET SDK/runtime version, and storage provider as relevant.
+      description: OS and architecture, plus the Rust, Docker, and model provider versions as relevant.
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
       label: Minimal reproduction
-      description: Remove credentials, customer data, prompts, outputs, databases, and private traces.
+      description: Remove credentials, customer data, prompts, outputs, `.iroute` state, and private traces.
     validations:
       required: true
   - type: textarea
@@ -58,7 +56,7 @@ body:
     id: diagnostics
     attributes:
       label: Safe diagnostics
-      description: Include redacted errors or logs only when they contain no secrets or payloads.
+      description: Include redacted errors, `--json` output, or logs only when they contain no secrets or payloads.
   - type: checkboxes
     id: checks
     attributes:

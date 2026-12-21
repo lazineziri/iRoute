@@ -5,23 +5,23 @@ Describe the problem, the chosen boundary, and the observable result.
 ## Evidence
 
 - [ ] Tests cover success and failure paths.
-- [ ] Relevant contract, architecture, behavior, package, and deployment gates pass.
+- [ ] Format, lint, and test commands from `CONTRIBUTING.md` pass, including the `coding` build when it is affected.
 - [ ] Documentation and changelog are updated.
 
 List the exact commands and material results.
 
 ## Change impact
 
-- Public contract: none / additive / breaking with new major
-- Stored state or migration: none / describe upgrade and rollback
-- Security and tenant isolation: none / describe threat and negative tests
-- Privacy and telemetry: none / describe retained or exported data
+- CLI contract (commands, flags, `--json` output, exit codes): none / additive / breaking
+- Configuration or stored state: none / describe the schema change, upgrade, and rollback
+- Security, approvals, and sandboxing: none / describe threat and negative tests
+- Privacy and remote providers: none / describe what leaves the machine and when
 - Cost, latency, token, or model/tool calls: none / attach evaluation evidence
-- Operations and compatibility: none / describe rollout and support impact
+- Platforms: none / describe macOS, Linux, and Windows impact
 
 ## Review checklist
 
-- [ ] The six-project dependency graph, single Common contract boundary, and provider boundary are preserved.
+- [ ] The crate boundaries in `CONTRIBUTING.md` are preserved.
 - [ ] No credentials, customer data, private advisories, or unredacted traces are included.
-- [ ] An issue or ADR is linked when required by `CONTRIBUTING.md`.
+- [ ] An issue is linked when required by `CONTRIBUTING.md`.
 - [ ] The change is focused and has a safe rollback path.

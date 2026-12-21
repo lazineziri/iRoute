@@ -1,95 +1,108 @@
 # Contributing to iRoute
 
-Contributions should improve validated task completion without adding
-unjustified model calls, context, latency, cost, permissions, or infrastructure.
+Contributions should improve verified task completion without adding
+unjustified model calls, context, latency, cost, permissions, or dependencies.
 By participating, you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 Report vulnerabilities privately through [SECURITY.md](SECURITY.md).
 
 ## Before changing code
 
 - Search issues and pull requests.
-- Open an issue first for public-contract, persistence, security, architecture,
-  routing-policy, or externally visible behavior changes.
+- Open an issue first for changes to the CLI contract (commands, flags,
+  `--json` output, exit codes), configuration or stored state, security,
+  crate boundaries, routing policy, or other externally visible behavior.
 - Keep one pull request focused on one coherent outcome.
-- Read [architecture](docs/architecture.md) and the relevant accepted ADR.
+- Read the [README](README.md) for current behavior and the
+  [roadmap](ROADMAP.md) for planned work and its acceptance checks.
 
 ## Development loop
 
-```bash
-dotnet restore iRoute.slnx
-dotnet format iRoute.slnx --verify-no-changes --severity warn --no-restore
-dotnet build iRoute.slnx --configuration Release --no-restore
-dotnet test --solution iRoute.slnx --configuration Release --no-build
-dotnet pack iRoute.slnx --configuration Release --no-build --output artifacts/packages
-```
-
-Container/deployment changes also run:
+Use Rust 1.89 or newer and run from the repository root.
 
 ```bash
-docker compose -f deploy/compose.sqlite.yaml config --quiet
-docker compose -f deploy/compose.yaml config --quiet
-docker build --file deploy/Dockerfile --target runtime --tag iroute:check .
-docker run --rm iroute:check help
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
-## Six-project rule
+Changes to the opt-in `coding` build, which targets macOS and Linux, also run:
 
-Do not add wrapper layer directories or another production project without an
-accepted architecture decision.
+```bash
+cargo clippy --locked -p iroute --all-targets --features coding -- -D warnings
+cargo test --locked -p iroute --features coding
+```
 
-- Common: all cross-project contracts, DTOs, interfaces, ports, options, enums,
-  and shared primitives; no implementations.
-- Services: routing, policy, execution, capability, gateway, and validation behavior.
-- Data: EF Core, entities, stores, migrations, leases, and persistence behavior.
-- Core: the small stable execution facade; no general business-logic dumping ground.
-- Runtime: the only executable/composition root, including API, worker,
-  migration, client, CLI, identity, and telemetry hosting.
-- Tests: architecture and behavior verification.
+Changes to release packaging also run:
 
-Services, Data, and Core reference only Common. Runtime references those four.
-Tests may reference all five production projects. Architecture tests enforce the
-graph and the single contract assembly.
+```bash
+python3 -m unittest discover -s scripts
+node --test scripts/npm/iroute.test.js
+```
 
-Keep provider-specific protocols behind the generic gateway, database entities
-inside Data, and HTTP/DI concerns inside Runtime. Organize by cohesive feature;
-split large responsibilities rather than hiding them in catch-all files or
-arbitrary partial classes.
+The tests use temporary projects and loopback HTTP fixtures. They also
+validate against local specification fixtures when those files are present.
+The fixtures are not part of the repository, and those checks are skipped
+without them.
+
+## Crate boundaries
+
+Do not add a workspace crate or reverse a dependency direction without a
+prior issue.
+
+- `iroute-core`: shared configuration and report types. It depends on no
+  other workspace crate.
+- `iroute-storage`: the project SQLite journal, schema migrations, history,
+  sessions, recovery, and the reuse index. It depends only on `iroute-core`.
+- `iroute-providers`: provider protocol adapters for Ollama, OpenAI,
+  Anthropic, and ChatGPT. It depends on no other workspace crate.
+- `iroute-app`: configuration loading, routing, execution, credentials,
+  sandboxing, and the coding engine. It depends on the three crates above.
+- `iroute`, in `crates/iroute-cli`: the `iroute` binary, including the command
+  grammar, terminal interaction, and output. It depends on `iroute-app` and
+  `iroute-core`.
+
+Keep provider HTTP protocols in `iroute-providers`, SQL in `iroute-storage`,
+and argument parsing and terminal concerns in `crates/iroute-cli`. Organize by
+cohesive feature and split large responsibilities rather than hiding them in
+catch-all modules.
 
 ## Contracts and compatibility
 
-The public source of truth is `spec/`; Common is its .NET representation.
-Compatible `v1` additions remain optional. Removals, renames, narrowed values,
-stronger requirements, or changed meaning are breaking and require a new major
-contract. Never edit a compatibility snapshot just to silence a regression.
+The public contract is the command grammar, the versioned `--json` responses,
+the exit codes, the configuration schema, and the project state under
+`.iroute/`. Compatible additions stay optional. Removals, renames, narrowed
+values, stronger requirements, or changed meaning are breaking. Call them out
+as breaking in the issue, the pull request, and the changelog.
 
-Public changes update the implementation, OpenAPI/schema material, snapshot,
-tests, documentation, and `CHANGELOG.md` together. Stored-state changes include
-an additive migration and explicit upgrade/rollback evidence.
+Public changes update the implementation, tests, `README.md`, and
+`CHANGELOG.md` together. Stored-state changes include an in-place SQLite
+migration and update the upgrade and rollback notes in
+[RELEASE.md](RELEASE.md).
 
 ## Evidence by change type
 
 | Change | Minimum evidence |
 |---|---|
-| Common/public contract | focused tests plus OpenAPI/schema/snapshot review |
-| Services/Core behavior | success, failure, cancellation, and deadline tests |
-| Data/migration | SQLite and PostgreSQL reasoning/tests plus rollback impact |
-| Runtime/API/identity | endpoint/startup validation and negative authorization tests |
-| CLI/client | protocol and failure behavior tests |
-| Container/Kubernetes | image build, command smoke test, and manifest validation |
-| Security boundary | threat explanation and adversarial negative tests |
-| Routing/model profile | measured or explicitly synthetic evaluation evidence |
+| CLI grammar or `--json` output | CLI tests for the versioned response and exit code |
+| Routing, execution, or recovery | success, failure, interruption, resume, and budget tests |
+| Storage or migration | a migration test from the previous schema plus rollback impact |
+| Provider adapter | protocol tests against loopback fixtures, including errors and limits |
+| Approval, path policy, sandbox, or credentials | threat explanation and adversarial negative tests |
+| Coding engine | fixture tests run with the `coding` feature |
+| Release packaging | release script tests and a verified local bundle |
+| Routing or model-quality claims | measured evaluation evidence with its conditions recorded |
 
 ## Pull requests
 
-Use the template and list exact commands/results. Call out contract, migration,
-security, privacy, telemetry, cost, latency, provider, and rollback impact.
-Conventional Commit subjects are preferred, for example `feat(services): ...`,
-`fix(data): ...`, or `docs(operations): ...`.
+Use the template and list exact commands and results. Call out CLI contract,
+stored-state, security, privacy, cost, latency, provider, and platform impact.
+Conventional Commit subjects are preferred, for example `feat(cli): ...`,
+`fix(storage): ...`, or `docs(release): ...`.
 
-Maintainers merge after applicable `required`, CodeQL, secret-scan, and review
-gates pass. They may request an ADR, split an oversized change, or reject a
-change that weakens tenant isolation, compatibility, safety, or project
-boundaries.
+Maintainers merge after the secret scan, any other required checks, and
+review pass. They may request a written design decision, split an oversized
+change, or reject a change that weakens approvals, path policy, sandbox
+isolation, compatibility, or crate boundaries.
 
 ## Contribution terms
 

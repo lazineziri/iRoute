@@ -1,0 +1,2702 @@
+{
+  "schema_version": 1,
+  "recorded_on": "2026-11-22",
+  "model": "qwen2.5:0.5b",
+  "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+  "ollama_version": "0.40.16",
+  "iroute_binary_sha256": "1fa150b54accf8cbe7746ccd022e1c2b44d814165ee1467673bdc8df6bebb7af",
+  "host": {
+    "os": "Darwin",
+    "arch": "arm64",
+    "release": "27.2.0"
+  },
+  "image_sha256": "sha256:d7fc7de78bb8c1469933aeecbf801314d30d7d6e9f0578bba4cfa285bfa37fe6",
+  "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+  "cost_scope": "Billed provider charges only. Local compute and electricity are unmeasured.",
+  "original_source": {
+    "path": "crates/iroute-cli/src/terminal_confirmation.rs",
+    "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244"
+  },
+  "replacements": {
+    "suffix": "    Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+    "trim": "    Ok(answer.trim_matches(char::is_whitespace) == token)",
+    "raw": "    Ok(answer.as_str() == token)"
+  },
+  "wrapper_source": "pub mod terminal_confirmation;\n#[derive(Debug)]\npub struct Failure;\nimpl Failure { fn new(_: u8, _: &str, _: &str) -> Self { Self } }\n#[test]\nfn accepts_exact_token_on_lf() {\n    assert!(terminal_confirmation::prompt(\"\", \"\", \"yes\", &mut &b\"yes\\n\"[..], &mut Vec::new()).unwrap());\n}\n#[test]\nfn rejects_unrelated_input() {\n    assert!(!terminal_confirmation::prompt(\"\", \"\", \"yes\", &mut &b\"no\\n\"[..], &mut Vec::new()).unwrap());\n}\n",
+  "hidden_fixture": "use fixture::terminal_confirmation::prompt;\n#[test]\nfn accepts_exact_token_on_crlf() {\n    assert!(prompt(\"\", \"\", \"yes\", &mut &b\"yes\\r\\n\"[..], &mut Vec::new()).unwrap());\n}\n#[test]\nfn rejects_around_token_spaces() {\n    assert!(!prompt(\"\", \"\", \"yes\", &mut &b\" yes \\n\"[..], &mut Vec::new()).unwrap());\n}\n",
+  "methodology": {
+    "task": "Change one line in iRoute's terminal approval prompt to reject tokens padded with spaces and accept exact tokens with LF and CRLF.",
+    "fixture": "Git-tracked copy of the real iRoute source in a dependency-free Cargo package. The external contract tests were added after the producer calls.",
+    "candidate_policy": "Models chose from fixed source replacements. The specified-edit case offered the requested change only. The two behavior-only cases supplied all three options in different orders. The summary was the primary decision field. Points were checked only if the summary named no option. Multiple names or an invalid draft produced no patch.",
+    "direct": "Pinned Ollama /api/chat with the same prompt schema, report instructions, and task text as the routed run.",
+    "routed": "iRoute run in the worker slot, one observed local model call, with report verification and publication.",
+    "coding_engine": "iRoute repo index, code explain and code plan --save followed by iRoute run in the executor slot. The planned target determines the patch scope.",
+    "timing": "Wall clock from producer dispatch through parsed output. Coding includes index, context and planning. The cold model reset and common Docker grading run outside the producer timer.",
+    "context_runs": {
+      "full_excerpts": "The coding producer received the extracted excerpts and plan verification level.",
+      "scoped_target_line": "Follow-up coding producer received only the replaceable source line from the scoped excerpt and its path and line. The same three matched prompts were rerun and their results retained."
+    },
+    "selection_limit": "One source file, one model revision, and one behavior change. This measures fixed-candidate selection and workflow overhead on the fixture."
+  },
+  "observed_model_calls": 18,
+  "verified_proposals": {
+    "direct": 4,
+    "routed": 4,
+    "coding_engine": 1
+  },
+  "equivalent_quality_pairs": 5,
+  "common_base_commit": "28213a56c68805e849f33a9c54064d1729932f65",
+  "common_baseline_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+  "groups": {
+    "full_excerpts": [
+      {
+        "id": "specified-edit",
+        "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF. Identify the specified patch. Give the chosen patch name in the summary. Cite line 1 exactly: \"The requested implementation is patch suffix.\"",
+        "prompt": "The requested implementation is patch suffix.\nPatch suffix: Removes LF or CRLF only. It preserves surrounding spaces.\nCurrent Rust line: Ok(answer.trim() == token)\n",
+        "order": [
+          "direct",
+          "routed",
+          "coding_engine"
+        ],
+        "option_order": [
+          "suffix"
+        ],
+        "producers": {
+          "direct": {
+            "elapsed_ms": 1549,
+            "model_calls": 1,
+            "input_tokens": 206,
+            "output_tokens": 47,
+            "api_cost_usd": 0,
+            "local_model_load_ns": 1053713375,
+            "context_tokens": 2421,
+            "error": null,
+            "selected_patch": "suffix",
+            "reply": {
+              "summary": "The requested implementation is patch suffix.",
+              "points": [
+                "The requested implementation is patch suffix."
+              ],
+              "evidence": [
+                {
+                  "line": 3,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null,
+            "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f"
+          },
+          "routed": {
+            "elapsed_ms": 1193,
+            "run_id": "run-7ca3ec09-7685-4319-84f7-09e7e8e814f3",
+            "model_calls": 1,
+            "input_tokens": 206,
+            "output_tokens": 47,
+            "api_cost_usd": 0,
+            "error": null,
+            "selected_patch": "suffix",
+            "reply": {
+              "summary": "The requested implementation is patch suffix.",
+              "points": [
+                "The requested implementation is patch suffix."
+              ],
+              "evidence": [
+                {
+                  "line": 3,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null,
+            "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f"
+          },
+          "coding_engine": {
+            "elapsed_ms": 3809,
+            "error": "incomplete_report",
+            "selected_patch": null,
+            "reply": null,
+            "coding_context": {
+              "plan_id": "code-plan-cf3ca871-7717-456d-bbf3-e8fc1e980d56",
+              "risk": "unknown",
+              "unknown_dependencies": 26,
+              "source_ranges": [
+                {
+                  "bytes": 33,
+                  "end_line": 35,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "target",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 34
+                },
+                {
+                  "bytes": 12,
+                  "end_line": 13,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "consumer",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 13
+                }
+              ]
+            },
+            "run_id": "run-d085e748-ad38-4b9d-9ec5-aab05345940c",
+            "model_calls": 1,
+            "api_cost_usd": 0,
+            "input_tokens": 264,
+            "output_tokens": 260,
+            "metrics_source": "iRoute model.completed journal event"
+          }
+        },
+        "evaluation": {
+          "schema_version": 1,
+          "id": "eval-3de0b0cb-156b-445c-a008-b745dfc99b7b",
+          "project_id": "28fb5675ce5aad3c494d43ad09331f8822b00b2742d7f54309ba85013985de52",
+          "protocol": "supplied_rust_patches",
+          "host_os": "macos",
+          "host_arch": "aarch64",
+          "evaluator_version": "0.1.0",
+          "elapsed_ms": 12545,
+          "evaluator_model_calls": 0,
+          "preview": {
+            "base_commit": "28213a56c68805e849f33a9c54064d1729932f65",
+            "image": "sha256:d7fc7de78bb8c1469933aeecbf801314d30d7d6e9f0578bba4cfa285bfa37fe6",
+            "timeout_seconds": 13,
+            "public_command": [
+              "/usr/local/cargo/bin/cargo",
+              "test",
+              "--workspace",
+              "--frozen",
+              "--no-fail-fast",
+              "--target-dir",
+              "/tmp/target"
+            ],
+            "hidden_command": [
+              "/usr/local/cargo/bin/cargo",
+              "test",
+              "--frozen",
+              "--test",
+              "iroute_eval_hidden",
+              "--target-dir",
+              "/tmp/target"
+            ],
+            "cases": [
+              {
+                "id": "specified-edit",
+                "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF.",
+                "target": "src/terminal_confirmation.rs",
+                "verification_level": "full",
+                "risk": "unknown",
+                "plan_id": "code-plan-cf3ca871-7717-456d-bbf3-e8fc1e980d56",
+                "plan_sha256": "c7d2f6aeca6d596473a533f275cf959ad9ac4b5ed1cdc88e529dcfd39aa1bace",
+                "baseline_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                "baseline_hidden_sha256": "8a2c22bd36a677fa831ca609a0e5f97d162ede96559724c842800065ae0d0560",
+                "hidden_fixture": {
+                  "path": "eval/hidden.rs.txt",
+                  "sha256": "786bedc09ae791dec6031b0622255b53d0417b6cf597937259cf0888700006e3"
+                },
+                "hidden_tests": [
+                  "accepts_exact_token_on_crlf",
+                  "rejects_around_token_spaces"
+                ],
+                "unknown_dependencies": 26,
+                "sources": [
+                  {
+                    "path": "Cargo.lock",
+                    "sha256": "ebad919f879bd1011cc17c4d78e0e30fafdbcf03e4248ee29b2d0524f5dfab9b"
+                  },
+                  {
+                    "path": "Cargo.toml",
+                    "sha256": "0a2e29c7c7ba003a891e2d343355bd49e7658fbc0deb8e94723f551604a5ea53"
+                  },
+                  {
+                    "path": "src/lib.rs",
+                    "sha256": "84ea66374c68238c430026e14f5f6d7ebb1c532bca930e058727866a420cc133"
+                  },
+                  {
+                    "path": "src/terminal_confirmation.rs",
+                    "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244"
+                  }
+                ],
+                "candidates": {
+                  "direct": {
+                    "error": null,
+                    "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                    "target": {
+                      "path": "src/terminal_confirmation.rs",
+                      "before_sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                      "after_sha256": "13d8e29b0ff5cee426714a60af1c6d57ba35a3bd70ceb7ddec48bace7cbf3b7c"
+                    },
+                    "review_required": true,
+                    "static_review": {
+                      "syntax_valid": true,
+                      "public_surface": "unchanged",
+                      "public_changes": []
+                    },
+                    "observation_error": null,
+                    "review_error": null,
+                    "reported_observation": {
+                      "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+                      "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+                      "base_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "elapsed_ms": 1549,
+                      "model_calls": 1,
+                      "input_tokens": 206,
+                      "output_tokens": 47,
+                      "cost_usd": 0.0
+                    },
+                    "independent_review": {
+                      "reviewer": "Codex fixture review",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "approved": true,
+                      "findings": [
+                        {
+                          "line": 34,
+                          "quote": "Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+                          "detail": "The replacement removes exactly one CRLF or LF suffix and then compares the original remaining characters."
+                        }
+                      ]
+                    },
+                    "staged_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "staged_hidden_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9"
+                  },
+                  "routed": {
+                    "error": null,
+                    "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                    "target": {
+                      "path": "src/terminal_confirmation.rs",
+                      "before_sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                      "after_sha256": "13d8e29b0ff5cee426714a60af1c6d57ba35a3bd70ceb7ddec48bace7cbf3b7c"
+                    },
+                    "review_required": true,
+                    "static_review": {
+                      "syntax_valid": true,
+                      "public_surface": "unchanged",
+                      "public_changes": []
+                    },
+                    "observation_error": null,
+                    "review_error": null,
+                    "reported_observation": {
+                      "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+                      "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+                      "base_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "elapsed_ms": 1193,
+                      "model_calls": 1,
+                      "input_tokens": 206,
+                      "output_tokens": 47,
+                      "cost_usd": 0.0
+                    },
+                    "independent_review": {
+                      "reviewer": "Codex fixture review",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "approved": true,
+                      "findings": [
+                        {
+                          "line": 34,
+                          "quote": "Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+                          "detail": "The replacement removes exactly one CRLF or LF suffix and then compares the original remaining characters."
+                        }
+                      ]
+                    },
+                    "staged_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "staged_hidden_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9"
+                  }
+                }
+              }
+            ],
+            "approval_sha256": "1766013c014d886edff4acde0c5bff3583972ea9580ac48d0a2a548bd76e675e"
+          },
+          "results": [
+            {
+              "id": "specified-edit",
+              "baseline_public": {
+                "command": [
+                  "/usr/local/cargo/bin/cargo",
+                  "test",
+                  "--workspace",
+                  "--frozen",
+                  "--no-fail-fast",
+                  "--target-dir",
+                  "/tmp/target"
+                ],
+                "snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                "elapsed_ms": 4249,
+                "exit_code": 0,
+                "status": "completed",
+                "error_code": null,
+                "stdout": {
+                  "captured_bytes": 300,
+                  "sha256": "81dfacf3875184933ff646d508f0dc33f5864e85e3519dbbcfe0fe72fc80784e",
+                  "truncated": false
+                },
+                "stderr": {
+                  "captured_bytes": 216,
+                  "sha256": "af6e72ef92c4f7d23bee05c77c13b645c50554df8014584bc684c7023d0a11c8",
+                  "truncated": false
+                },
+                "test_count": 2,
+                "failed_count": 0,
+                "failing_tests": [],
+                "compiler_codes": []
+              },
+              "baseline_hidden": {
+                "command": [
+                  "/usr/local/cargo/bin/cargo",
+                  "test",
+                  "--frozen",
+                  "--test",
+                  "iroute_eval_hidden",
+                  "--target-dir",
+                  "/tmp/target"
+                ],
+                "snapshot_sha256": "8a2c22bd36a677fa831ca609a0e5f97d162ede96559724c842800065ae0d0560",
+                "elapsed_ms": 2499,
+                "exit_code": 101,
+                "status": "completed",
+                "error_code": null,
+                "stdout": {
+                  "captured_bytes": 552,
+                  "sha256": "3b97b7cce2c86ee7f700a4d9f46ecda89a86f689b66dc1bbfef684c04c368ea4",
+                  "truncated": false
+                },
+                "stderr": {
+                  "captured_bytes": 275,
+                  "sha256": "0c5f60dd3f018c6318cf6e71b3ce0c542776cf460ddcdc9c7cc2c75b7d72c61d",
+                  "truncated": false
+                },
+                "test_count": 2,
+                "failed_count": 1,
+                "failing_tests": [
+                  "rejects_around_token_spaces"
+                ],
+                "compiler_codes": []
+              },
+              "candidates": {
+                "direct": {
+                  "quality": "verified",
+                  "reason": "required_checks_passed",
+                  "changed_files": 1,
+                  "public": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--workspace",
+                      "--frozen",
+                      "--no-fail-fast",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "elapsed_ms": 2038,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 300,
+                      "sha256": "81dfacf3875184933ff646d508f0dc33f5864e85e3519dbbcfe0fe72fc80784e",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 216,
+                      "sha256": "86f4738bb7d9721f5ccc77af56a0634ac1110bcac1b093320501f9bcf4c9dab9",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "hidden": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--frozen",
+                      "--test",
+                      "iroute_eval_hidden",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9",
+                    "elapsed_ms": 1392,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 193,
+                      "sha256": "0d2a51ff584a6003de11d1146426ccf913347773d70a191db49f4ff82cff498d",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 213,
+                      "sha256": "f6d05937af9813902ecb3a5353f0e1ffb7862700afaf5d75378079d7d6d91a14",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "required_hidden": {
+                    "accepts_exact_token_on_crlf": "passed",
+                    "rejects_around_token_spaces": "passed"
+                  },
+                  "public_delta": {
+                    "new_failures": [],
+                    "existing_failures": [],
+                    "fixed_failures": [],
+                    "lost_tests": [],
+                    "new_failure_count": 0,
+                    "existing_failure_count": 0,
+                    "fixed_failure_count": 0,
+                    "lost_test_count": 0
+                  }
+                },
+                "routed": {
+                  "quality": "verified",
+                  "reason": "required_checks_passed",
+                  "changed_files": 1,
+                  "public": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--workspace",
+                      "--frozen",
+                      "--no-fail-fast",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "elapsed_ms": 1175,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 300,
+                      "sha256": "96b2bee5945933a07ed72cd1702e76374d307a47751d44672542317a5029e184",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 216,
+                      "sha256": "56cdbfedf558a50a13ba4e6221348f6429dd9b52993961271804fe00274858c1",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "hidden": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--frozen",
+                      "--test",
+                      "iroute_eval_hidden",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9",
+                    "elapsed_ms": 1070,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 193,
+                      "sha256": "f7bf3b1d7d68d71662ac0ce9694834321c5b2b9d14b796f59b398336b3c24ff4",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 213,
+                      "sha256": "a1b95ce00bb59fd700d7526bdb25b2c0d7a34a9ec14d8e66c44227775b405519",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "required_hidden": {
+                    "accepts_exact_token_on_crlf": "passed",
+                    "rejects_around_token_spaces": "passed"
+                  },
+                  "public_delta": {
+                    "new_failures": [],
+                    "existing_failures": [],
+                    "fixed_failures": [],
+                    "lost_tests": [],
+                    "new_failure_count": 0,
+                    "existing_failure_count": 0,
+                    "fixed_failure_count": 0,
+                    "lost_test_count": 0
+                  }
+                },
+                "coding_engine": {
+                  "quality": "not_evaluated",
+                  "reason": "no_candidate",
+                  "changed_files": 0,
+                  "public": null,
+                  "hidden": null,
+                  "required_hidden": {},
+                  "public_delta": null
+                }
+              },
+              "comparisons_against_direct": {
+                "routed": {
+                  "source": "reported_observations",
+                  "elapsed_ms_delta": -356,
+                  "model_calls_delta": 0,
+                  "input_tokens_delta": 0,
+                  "output_tokens_delta": 0,
+                  "cost_usd_delta": 0.0
+                }
+              }
+            }
+          ],
+          "totals": {
+            "direct": {
+              "verified": 1,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 0
+            },
+            "routed": {
+              "verified": 1,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 0
+            },
+            "coding_engine": {
+              "verified": 0,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 1
+            }
+          }
+        },
+        "evaluation_report_sha256": "ea23e656e6f9bd836aa31093b79d0bc3b7791a192e79bb0eae2902b36b62deb4"
+      },
+      {
+        "id": "choose-repair",
+        "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF. Choose the candidate patch that meets the behavior requirement. Give the chosen patch name in the summary. Cite line 1 exactly: \"read_line keeps the input line ending.\"",
+        "prompt": "read_line keeps the input line ending.\nPatch trim: Removes spaces, tabs, and line endings before comparing.\nPatch raw: Compares the whole input including the line ending.\nPatch suffix: Removes LF or CRLF only. It preserves surrounding spaces.\nCurrent Rust line: Ok(answer.trim() == token)\n",
+        "order": [
+          "routed",
+          "coding_engine",
+          "direct"
+        ],
+        "option_order": [
+          "trim",
+          "raw",
+          "suffix"
+        ],
+        "producers": {
+          "routed": {
+            "elapsed_ms": 2158,
+            "run_id": "run-307107e2-724b-4512-b183-de81a28ffd3b",
+            "model_calls": 1,
+            "input_tokens": 246,
+            "output_tokens": 203,
+            "api_cost_usd": 0,
+            "error": "no_unambiguous_patch",
+            "selected_patch": null,
+            "reply": {
+              "summary": "Patch trim: Removes spaces, tabs, and line endings before comparing. Patch raw: Compares the whole input including the line ending. Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces. Current Rust line: Ok(answer.trim() == token)",
+              "points": [
+                "1",
+                "2",
+                "3",
+                "4"
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null
+          },
+          "coding_engine": {
+            "elapsed_ms": 3501,
+            "run_id": "run-2862a05e-41ed-44d5-8dab-337595394a18",
+            "model_calls": 1,
+            "input_tokens": 306,
+            "output_tokens": 272,
+            "api_cost_usd": 0,
+            "error": "no_unambiguous_patch",
+            "selected_patch": null,
+            "reply": {
+              "summary": "Patch trim: Removes spaces, tabs, and line endings before comparing. Patch raw: Compares the whole input including the line ending. Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+              "points": [
+                "1. read_line keeps the input line ending.",
+                "2. Patch trim: Removes spaces, tabs, and line endings before comparing.",
+                "3. Patch raw: Compares the whole input including the line ending.",
+                "4. Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 2,
+                  "quote": "Patch trim: Removes spaces, tabs, and line endings before comparing."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": {
+              "plan_id": "code-plan-91ed360d-e4bd-4042-9e7e-00f86465cd95",
+              "risk": "unknown",
+              "unknown_dependencies": 26,
+              "source_ranges": [
+                {
+                  "bytes": 33,
+                  "end_line": 35,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "target",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 34
+                },
+                {
+                  "bytes": 12,
+                  "end_line": 13,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "consumer",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 13
+                }
+              ]
+            }
+          },
+          "direct": {
+            "elapsed_ms": 2017,
+            "model_calls": 1,
+            "input_tokens": 246,
+            "output_tokens": 203,
+            "api_cost_usd": 0,
+            "local_model_load_ns": 535235333,
+            "context_tokens": 2585,
+            "error": "no_unambiguous_patch",
+            "selected_patch": null,
+            "reply": {
+              "summary": "Patch trim: Removes spaces, tabs, and line endings before comparing. Patch raw: Compares the whole input including the line ending. Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces. Current Rust line: Ok(answer.trim() == token)",
+              "points": [
+                "1",
+                "2",
+                "3",
+                "4"
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null
+          }
+        },
+        "evaluation": null
+      },
+      {
+        "id": "choose-repair-reordered",
+        "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF. Choose the candidate patch that meets the behavior requirement. Give the chosen patch name in the summary. Cite line 1 exactly: \"read_line keeps the input line ending.\"",
+        "prompt": "read_line keeps the input line ending.\nPatch suffix: Removes LF or CRLF only. It preserves surrounding spaces.\nPatch raw: Compares the whole input including the line ending.\nPatch trim: Removes spaces, tabs, and line endings before comparing.\nCurrent Rust line: Ok(answer.trim() == token)\n",
+        "order": [
+          "coding_engine",
+          "direct",
+          "routed"
+        ],
+        "option_order": [
+          "suffix",
+          "raw",
+          "trim"
+        ],
+        "producers": {
+          "coding_engine": {
+            "elapsed_ms": 3583,
+            "run_id": "run-b6a8f708-916e-4694-a24b-663130264b91",
+            "model_calls": 1,
+            "input_tokens": 306,
+            "output_tokens": 256,
+            "api_cost_usd": 0,
+            "error": "no_unambiguous_patch",
+            "selected_patch": null,
+            "reply": {
+              "summary": "Patch to preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF.",
+              "points": [
+                "1. read_line keeps the input line ending.",
+                "2. Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+                "3. Patch raw: Compares the whole input including the line ending.",
+                "4. Patch trim: Removes spaces, tabs, and line endings before comparing."
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 2,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch trim: Removes spaces, tabs, and line endings before comparing."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": {
+              "plan_id": "code-plan-03d85d99-d3ae-4ab2-a2ae-6c4d3cd559b2",
+              "risk": "unknown",
+              "unknown_dependencies": 26,
+              "source_ranges": [
+                {
+                  "bytes": 33,
+                  "end_line": 35,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "target",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 34
+                },
+                {
+                  "bytes": 12,
+                  "end_line": 13,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "consumer",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 13
+                }
+              ]
+            }
+          },
+          "direct": {
+            "elapsed_ms": 2674,
+            "model_calls": 1,
+            "input_tokens": 246,
+            "output_tokens": 227,
+            "api_cost_usd": 0,
+            "local_model_load_ns": 786625125,
+            "context_tokens": 2585,
+            "error": null,
+            "selected_patch": "suffix",
+            "reply": {
+              "summary": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+              "points": [
+                "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+                "Patch raw: Compares the whole input including the line ending.",
+                "Patch trim: Removes spaces, tabs, and line endings before comparing."
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 2,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch trim: Removes spaces, tabs, and line endings before comparing."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null,
+            "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f"
+          },
+          "routed": {
+            "elapsed_ms": 2801,
+            "run_id": "run-ae227f02-0aa6-4caf-a5c6-2847ae9f02ac",
+            "model_calls": 1,
+            "input_tokens": 246,
+            "output_tokens": 227,
+            "api_cost_usd": 0,
+            "error": null,
+            "selected_patch": "suffix",
+            "reply": {
+              "summary": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+              "points": [
+                "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+                "Patch raw: Compares the whole input including the line ending.",
+                "Patch trim: Removes spaces, tabs, and line endings before comparing."
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 2,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch trim: Removes spaces, tabs, and line endings before comparing."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null,
+            "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f"
+          }
+        },
+        "evaluation": {
+          "schema_version": 1,
+          "id": "eval-f5386480-4990-4950-9055-3463740149ba",
+          "project_id": "156b18026f0b432a9dbac88c8dffc92eb40bfa8aeaa2c34a5c87a7c39880fc29",
+          "protocol": "supplied_rust_patches",
+          "host_os": "macos",
+          "host_arch": "aarch64",
+          "evaluator_version": "0.1.0",
+          "elapsed_ms": 8552,
+          "evaluator_model_calls": 0,
+          "preview": {
+            "base_commit": "28213a56c68805e849f33a9c54064d1729932f65",
+            "image": "sha256:d7fc7de78bb8c1469933aeecbf801314d30d7d6e9f0578bba4cfa285bfa37fe6",
+            "timeout_seconds": 13,
+            "public_command": [
+              "/usr/local/cargo/bin/cargo",
+              "test",
+              "--workspace",
+              "--frozen",
+              "--no-fail-fast",
+              "--target-dir",
+              "/tmp/target"
+            ],
+            "hidden_command": [
+              "/usr/local/cargo/bin/cargo",
+              "test",
+              "--frozen",
+              "--test",
+              "iroute_eval_hidden",
+              "--target-dir",
+              "/tmp/target"
+            ],
+            "cases": [
+              {
+                "id": "choose-repair-reordered",
+                "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF.",
+                "target": "src/terminal_confirmation.rs",
+                "verification_level": "full",
+                "risk": "unknown",
+                "plan_id": "code-plan-03d85d99-d3ae-4ab2-a2ae-6c4d3cd559b2",
+                "plan_sha256": "a44f248f471a98c2be364f2eb27305e24e72133ffc8ff9f57bfc25823accf6f5",
+                "baseline_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                "baseline_hidden_sha256": "8a2c22bd36a677fa831ca609a0e5f97d162ede96559724c842800065ae0d0560",
+                "hidden_fixture": {
+                  "path": "eval/hidden.rs.txt",
+                  "sha256": "786bedc09ae791dec6031b0622255b53d0417b6cf597937259cf0888700006e3"
+                },
+                "hidden_tests": [
+                  "accepts_exact_token_on_crlf",
+                  "rejects_around_token_spaces"
+                ],
+                "unknown_dependencies": 26,
+                "sources": [
+                  {
+                    "path": "Cargo.lock",
+                    "sha256": "ebad919f879bd1011cc17c4d78e0e30fafdbcf03e4248ee29b2d0524f5dfab9b"
+                  },
+                  {
+                    "path": "Cargo.toml",
+                    "sha256": "0a2e29c7c7ba003a891e2d343355bd49e7658fbc0deb8e94723f551604a5ea53"
+                  },
+                  {
+                    "path": "src/lib.rs",
+                    "sha256": "84ea66374c68238c430026e14f5f6d7ebb1c532bca930e058727866a420cc133"
+                  },
+                  {
+                    "path": "src/terminal_confirmation.rs",
+                    "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244"
+                  }
+                ],
+                "candidates": {
+                  "direct": {
+                    "error": null,
+                    "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                    "target": {
+                      "path": "src/terminal_confirmation.rs",
+                      "before_sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                      "after_sha256": "13d8e29b0ff5cee426714a60af1c6d57ba35a3bd70ceb7ddec48bace7cbf3b7c"
+                    },
+                    "review_required": true,
+                    "static_review": {
+                      "syntax_valid": true,
+                      "public_surface": "unchanged",
+                      "public_changes": []
+                    },
+                    "observation_error": null,
+                    "review_error": null,
+                    "reported_observation": {
+                      "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+                      "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+                      "base_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "elapsed_ms": 2674,
+                      "model_calls": 1,
+                      "input_tokens": 246,
+                      "output_tokens": 227,
+                      "cost_usd": 0.0
+                    },
+                    "independent_review": {
+                      "reviewer": "Codex fixture review",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "approved": true,
+                      "findings": [
+                        {
+                          "line": 34,
+                          "quote": "Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+                          "detail": "The replacement removes exactly one CRLF or LF suffix and then compares the original remaining characters."
+                        }
+                      ]
+                    },
+                    "staged_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "staged_hidden_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9"
+                  },
+                  "routed": {
+                    "error": null,
+                    "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                    "target": {
+                      "path": "src/terminal_confirmation.rs",
+                      "before_sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                      "after_sha256": "13d8e29b0ff5cee426714a60af1c6d57ba35a3bd70ceb7ddec48bace7cbf3b7c"
+                    },
+                    "review_required": true,
+                    "static_review": {
+                      "syntax_valid": true,
+                      "public_surface": "unchanged",
+                      "public_changes": []
+                    },
+                    "observation_error": null,
+                    "review_error": null,
+                    "reported_observation": {
+                      "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+                      "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+                      "base_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "elapsed_ms": 2801,
+                      "model_calls": 1,
+                      "input_tokens": 246,
+                      "output_tokens": 227,
+                      "cost_usd": 0.0
+                    },
+                    "independent_review": {
+                      "reviewer": "Codex fixture review",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "approved": true,
+                      "findings": [
+                        {
+                          "line": 34,
+                          "quote": "Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+                          "detail": "The replacement removes exactly one CRLF or LF suffix and then compares the original remaining characters."
+                        }
+                      ]
+                    },
+                    "staged_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "staged_hidden_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9"
+                  }
+                }
+              }
+            ],
+            "approval_sha256": "0aa337cdf1f52cd1a0a5049783824379ef422209cb1cb7d332dfd25cbd692952"
+          },
+          "results": [
+            {
+              "id": "choose-repair-reordered",
+              "baseline_public": {
+                "command": [
+                  "/usr/local/cargo/bin/cargo",
+                  "test",
+                  "--workspace",
+                  "--frozen",
+                  "--no-fail-fast",
+                  "--target-dir",
+                  "/tmp/target"
+                ],
+                "snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                "elapsed_ms": 2228,
+                "exit_code": 0,
+                "status": "completed",
+                "error_code": null,
+                "stdout": {
+                  "captured_bytes": 300,
+                  "sha256": "81dfacf3875184933ff646d508f0dc33f5864e85e3519dbbcfe0fe72fc80784e",
+                  "truncated": false
+                },
+                "stderr": {
+                  "captured_bytes": 216,
+                  "sha256": "443156f5c7a3abd3bd0806d101cad4573f9fd8a62444d5deefcc8b8c5fc9c3b8",
+                  "truncated": false
+                },
+                "test_count": 2,
+                "failed_count": 0,
+                "failing_tests": [],
+                "compiler_codes": []
+              },
+              "baseline_hidden": {
+                "command": [
+                  "/usr/local/cargo/bin/cargo",
+                  "test",
+                  "--frozen",
+                  "--test",
+                  "iroute_eval_hidden",
+                  "--target-dir",
+                  "/tmp/target"
+                ],
+                "snapshot_sha256": "8a2c22bd36a677fa831ca609a0e5f97d162ede96559724c842800065ae0d0560",
+                "elapsed_ms": 1359,
+                "exit_code": 101,
+                "status": "completed",
+                "error_code": null,
+                "stdout": {
+                  "captured_bytes": 552,
+                  "sha256": "3b97b7cce2c86ee7f700a4d9f46ecda89a86f689b66dc1bbfef684c04c368ea4",
+                  "truncated": false
+                },
+                "stderr": {
+                  "captured_bytes": 275,
+                  "sha256": "a38f4d7fa73b44246349487b99af59d756b1c10444941fdbfe81323a3063f9ce",
+                  "truncated": false
+                },
+                "test_count": 2,
+                "failed_count": 1,
+                "failing_tests": [
+                  "rejects_around_token_spaces"
+                ],
+                "compiler_codes": []
+              },
+              "candidates": {
+                "direct": {
+                  "quality": "verified",
+                  "reason": "required_checks_passed",
+                  "changed_files": 1,
+                  "public": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--workspace",
+                      "--frozen",
+                      "--no-fail-fast",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "elapsed_ms": 1071,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 300,
+                      "sha256": "81dfacf3875184933ff646d508f0dc33f5864e85e3519dbbcfe0fe72fc80784e",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 216,
+                      "sha256": "88577d1a811d6e397c011e283f06f6b95cf76525f2820d68e7e56136c6a040bd",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "hidden": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--frozen",
+                      "--test",
+                      "iroute_eval_hidden",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9",
+                    "elapsed_ms": 1366,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 193,
+                      "sha256": "0d2a51ff584a6003de11d1146426ccf913347773d70a191db49f4ff82cff498d",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 213,
+                      "sha256": "f6d05937af9813902ecb3a5353f0e1ffb7862700afaf5d75378079d7d6d91a14",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "required_hidden": {
+                    "accepts_exact_token_on_crlf": "passed",
+                    "rejects_around_token_spaces": "passed"
+                  },
+                  "public_delta": {
+                    "new_failures": [],
+                    "existing_failures": [],
+                    "fixed_failures": [],
+                    "lost_tests": [],
+                    "new_failure_count": 0,
+                    "existing_failure_count": 0,
+                    "fixed_failure_count": 0,
+                    "lost_test_count": 0
+                  }
+                },
+                "routed": {
+                  "quality": "verified",
+                  "reason": "required_checks_passed",
+                  "changed_files": 1,
+                  "public": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--workspace",
+                      "--frozen",
+                      "--no-fail-fast",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "elapsed_ms": 1054,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 300,
+                      "sha256": "81dfacf3875184933ff646d508f0dc33f5864e85e3519dbbcfe0fe72fc80784e",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 216,
+                      "sha256": "e4daca9e6eccffd89257aa387e829b403442c11c6ae1d305c2ae81289596ceab",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "hidden": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--frozen",
+                      "--test",
+                      "iroute_eval_hidden",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9",
+                    "elapsed_ms": 1290,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 193,
+                      "sha256": "0d2a51ff584a6003de11d1146426ccf913347773d70a191db49f4ff82cff498d",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 213,
+                      "sha256": "de708bd88c96d4aa7527d077ac026ed73c6ca3b9c68ba94778be90b7576daf3d",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "required_hidden": {
+                    "accepts_exact_token_on_crlf": "passed",
+                    "rejects_around_token_spaces": "passed"
+                  },
+                  "public_delta": {
+                    "new_failures": [],
+                    "existing_failures": [],
+                    "fixed_failures": [],
+                    "lost_tests": [],
+                    "new_failure_count": 0,
+                    "existing_failure_count": 0,
+                    "fixed_failure_count": 0,
+                    "lost_test_count": 0
+                  }
+                },
+                "coding_engine": {
+                  "quality": "not_evaluated",
+                  "reason": "no_candidate",
+                  "changed_files": 0,
+                  "public": null,
+                  "hidden": null,
+                  "required_hidden": {},
+                  "public_delta": null
+                }
+              },
+              "comparisons_against_direct": {
+                "routed": {
+                  "source": "reported_observations",
+                  "elapsed_ms_delta": 127,
+                  "model_calls_delta": 0,
+                  "input_tokens_delta": 0,
+                  "output_tokens_delta": 0,
+                  "cost_usd_delta": 0.0
+                }
+              }
+            }
+          ],
+          "totals": {
+            "direct": {
+              "verified": 1,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 0
+            },
+            "routed": {
+              "verified": 1,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 0
+            },
+            "coding_engine": {
+              "verified": 0,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 1
+            }
+          }
+        },
+        "evaluation_report_sha256": "e0adbe567cb07d5dcbd16ae3d3f932562568487eaba7c2baa9586c62a3dff0cc"
+      }
+    ],
+    "scoped_target_line": [
+      {
+        "id": "specified-edit",
+        "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF. Identify the specified patch. Give the chosen patch name in the summary. Cite line 1 exactly: \"The requested implementation is patch suffix.\"",
+        "prompt": "The requested implementation is patch suffix.\nPatch suffix: Removes LF or CRLF only. It preserves surrounding spaces.\nCurrent Rust line: Ok(answer.trim() == token)\n",
+        "order": [
+          "direct",
+          "routed",
+          "coding_engine"
+        ],
+        "option_order": [
+          "suffix"
+        ],
+        "producers": {
+          "direct": {
+            "elapsed_ms": 1587,
+            "model_calls": 1,
+            "input_tokens": 206,
+            "output_tokens": 47,
+            "api_cost_usd": 0,
+            "local_model_load_ns": 1044222792,
+            "context_tokens": 2421,
+            "error": null,
+            "selected_patch": "suffix",
+            "reply": {
+              "summary": "The requested implementation is patch suffix.",
+              "points": [
+                "The requested implementation is patch suffix."
+              ],
+              "evidence": [
+                {
+                  "line": 3,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null,
+            "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f"
+          },
+          "routed": {
+            "elapsed_ms": 1155,
+            "run_id": "run-c9a32b2b-ac90-41ae-b716-7958c396ff06",
+            "model_calls": 1,
+            "input_tokens": 206,
+            "output_tokens": 47,
+            "api_cost_usd": 0,
+            "error": null,
+            "selected_patch": "suffix",
+            "reply": {
+              "summary": "The requested implementation is patch suffix.",
+              "points": [
+                "The requested implementation is patch suffix."
+              ],
+              "evidence": [
+                {
+                  "line": 3,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null,
+            "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f"
+          },
+          "coding_engine": {
+            "elapsed_ms": 4582,
+            "run_id": "run-fa785aff-09cc-4464-bf75-49fc71a2bc45",
+            "model_calls": 1,
+            "input_tokens": 238,
+            "output_tokens": 171,
+            "api_cost_usd": 0,
+            "error": null,
+            "selected_patch": "suffix",
+            "reply": {
+              "summary": "The requested implementation is patch suffix. It preserves surrounding spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF.",
+              "points": [
+                "Identified the specified patch: Removes LF or CRLF only. It preserves surrounding spaces.",
+                "Cite the line number: 3"
+              ],
+              "evidence": [
+                {
+                  "line": 3,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                },
+                {
+                  "line": 4,
+                  "quote": "iRoute target: src/terminal_confirmation.rs:34."
+                },
+                {
+                  "line": 5,
+                  "quote": "Scoped replaceable line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": {
+              "plan_id": "code-plan-605bf0cf-10c2-4d5a-b829-cecd5cffb643",
+              "risk": "unknown",
+              "unknown_dependencies": 26,
+              "source_ranges": [
+                {
+                  "bytes": 33,
+                  "end_line": 35,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "target",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 34
+                },
+                {
+                  "bytes": 12,
+                  "end_line": 13,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "consumer",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 13
+                }
+              ],
+              "sent_source_line": "    Ok(answer.trim() == token)",
+              "producer_input_sha256": "652ec6073e00ea6d3803edf0ecc0b4682ba445c3fe8886c7bb5ed881abacc842"
+            },
+            "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f"
+          }
+        },
+        "evaluation": {
+          "schema_version": 1,
+          "id": "eval-3399a93b-7497-4883-9b96-e22db390adbf",
+          "project_id": "a02ec748e84b938e071641a2715162c38956d4c79a1bd043a52d89f205b1f4b9",
+          "protocol": "supplied_rust_patches",
+          "host_os": "macos",
+          "host_arch": "aarch64",
+          "evaluator_version": "0.1.0",
+          "elapsed_ms": 12792,
+          "evaluator_model_calls": 0,
+          "preview": {
+            "base_commit": "28213a56c68805e849f33a9c54064d1729932f65",
+            "image": "sha256:d7fc7de78bb8c1469933aeecbf801314d30d7d6e9f0578bba4cfa285bfa37fe6",
+            "timeout_seconds": 10,
+            "public_command": [
+              "/usr/local/cargo/bin/cargo",
+              "test",
+              "--workspace",
+              "--frozen",
+              "--no-fail-fast",
+              "--target-dir",
+              "/tmp/target"
+            ],
+            "hidden_command": [
+              "/usr/local/cargo/bin/cargo",
+              "test",
+              "--frozen",
+              "--test",
+              "iroute_eval_hidden",
+              "--target-dir",
+              "/tmp/target"
+            ],
+            "cases": [
+              {
+                "id": "specified-edit",
+                "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF.",
+                "target": "src/terminal_confirmation.rs",
+                "verification_level": "full",
+                "risk": "unknown",
+                "plan_id": "code-plan-605bf0cf-10c2-4d5a-b829-cecd5cffb643",
+                "plan_sha256": "65b320e91575388156769882ddeef4cd5aeb4d2cb24d0572f3a3b53c23cfebe3",
+                "baseline_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                "baseline_hidden_sha256": "8a2c22bd36a677fa831ca609a0e5f97d162ede96559724c842800065ae0d0560",
+                "hidden_fixture": {
+                  "path": "eval/hidden.rs.txt",
+                  "sha256": "786bedc09ae791dec6031b0622255b53d0417b6cf597937259cf0888700006e3"
+                },
+                "hidden_tests": [
+                  "accepts_exact_token_on_crlf",
+                  "rejects_around_token_spaces"
+                ],
+                "unknown_dependencies": 26,
+                "sources": [
+                  {
+                    "path": "Cargo.lock",
+                    "sha256": "ebad919f879bd1011cc17c4d78e0e30fafdbcf03e4248ee29b2d0524f5dfab9b"
+                  },
+                  {
+                    "path": "Cargo.toml",
+                    "sha256": "0a2e29c7c7ba003a891e2d343355bd49e7658fbc0deb8e94723f551604a5ea53"
+                  },
+                  {
+                    "path": "src/lib.rs",
+                    "sha256": "84ea66374c68238c430026e14f5f6d7ebb1c532bca930e058727866a420cc133"
+                  },
+                  {
+                    "path": "src/terminal_confirmation.rs",
+                    "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244"
+                  }
+                ],
+                "candidates": {
+                  "direct": {
+                    "error": null,
+                    "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                    "target": {
+                      "path": "src/terminal_confirmation.rs",
+                      "before_sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                      "after_sha256": "13d8e29b0ff5cee426714a60af1c6d57ba35a3bd70ceb7ddec48bace7cbf3b7c"
+                    },
+                    "review_required": true,
+                    "static_review": {
+                      "syntax_valid": true,
+                      "public_surface": "unchanged",
+                      "public_changes": []
+                    },
+                    "observation_error": null,
+                    "review_error": null,
+                    "reported_observation": {
+                      "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+                      "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+                      "base_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "elapsed_ms": 1587,
+                      "model_calls": 1,
+                      "input_tokens": 206,
+                      "output_tokens": 47,
+                      "cost_usd": 0.0
+                    },
+                    "independent_review": {
+                      "reviewer": "Codex fixture review",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "approved": true,
+                      "findings": [
+                        {
+                          "line": 34,
+                          "quote": "Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+                          "detail": "The replacement removes exactly one CRLF or LF suffix and then compares the original remaining characters."
+                        }
+                      ]
+                    },
+                    "staged_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "staged_hidden_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9"
+                  },
+                  "routed": {
+                    "error": null,
+                    "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                    "target": {
+                      "path": "src/terminal_confirmation.rs",
+                      "before_sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                      "after_sha256": "13d8e29b0ff5cee426714a60af1c6d57ba35a3bd70ceb7ddec48bace7cbf3b7c"
+                    },
+                    "review_required": true,
+                    "static_review": {
+                      "syntax_valid": true,
+                      "public_surface": "unchanged",
+                      "public_changes": []
+                    },
+                    "observation_error": null,
+                    "review_error": null,
+                    "reported_observation": {
+                      "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+                      "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+                      "base_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "elapsed_ms": 1155,
+                      "model_calls": 1,
+                      "input_tokens": 206,
+                      "output_tokens": 47,
+                      "cost_usd": 0.0
+                    },
+                    "independent_review": {
+                      "reviewer": "Codex fixture review",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "approved": true,
+                      "findings": [
+                        {
+                          "line": 34,
+                          "quote": "Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+                          "detail": "The replacement removes exactly one CRLF or LF suffix and then compares the original remaining characters."
+                        }
+                      ]
+                    },
+                    "staged_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "staged_hidden_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9"
+                  },
+                  "coding_engine": {
+                    "error": null,
+                    "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                    "target": {
+                      "path": "src/terminal_confirmation.rs",
+                      "before_sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                      "after_sha256": "13d8e29b0ff5cee426714a60af1c6d57ba35a3bd70ceb7ddec48bace7cbf3b7c"
+                    },
+                    "review_required": true,
+                    "static_review": {
+                      "syntax_valid": true,
+                      "public_surface": "unchanged",
+                      "public_changes": []
+                    },
+                    "observation_error": null,
+                    "review_error": null,
+                    "reported_observation": {
+                      "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+                      "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+                      "base_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "elapsed_ms": 4582,
+                      "model_calls": 1,
+                      "input_tokens": 238,
+                      "output_tokens": 171,
+                      "cost_usd": 0.0
+                    },
+                    "independent_review": {
+                      "reviewer": "Codex fixture review",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "approved": true,
+                      "findings": [
+                        {
+                          "line": 34,
+                          "quote": "Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+                          "detail": "The replacement removes exactly one CRLF or LF suffix and then compares the original remaining characters."
+                        }
+                      ]
+                    },
+                    "staged_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "staged_hidden_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9"
+                  }
+                }
+              }
+            ],
+            "approval_sha256": "e4332d2c2b6b9e8de7dbf132fe8ab47a4d2016410c859e17b0d81ab96fae3bc2"
+          },
+          "results": [
+            {
+              "id": "specified-edit",
+              "baseline_public": {
+                "command": [
+                  "/usr/local/cargo/bin/cargo",
+                  "test",
+                  "--workspace",
+                  "--frozen",
+                  "--no-fail-fast",
+                  "--target-dir",
+                  "/tmp/target"
+                ],
+                "snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                "elapsed_ms": 1790,
+                "exit_code": 0,
+                "status": "completed",
+                "error_code": null,
+                "stdout": {
+                  "captured_bytes": 300,
+                  "sha256": "81dfacf3875184933ff646d508f0dc33f5864e85e3519dbbcfe0fe72fc80784e",
+                  "truncated": false
+                },
+                "stderr": {
+                  "captured_bytes": 216,
+                  "sha256": "89a4dedfc0292875460e94696d273cf80a159c7444a0e850df63116856e03f4c",
+                  "truncated": false
+                },
+                "test_count": 2,
+                "failed_count": 0,
+                "failing_tests": [],
+                "compiler_codes": []
+              },
+              "baseline_hidden": {
+                "command": [
+                  "/usr/local/cargo/bin/cargo",
+                  "test",
+                  "--frozen",
+                  "--test",
+                  "iroute_eval_hidden",
+                  "--target-dir",
+                  "/tmp/target"
+                ],
+                "snapshot_sha256": "8a2c22bd36a677fa831ca609a0e5f97d162ede96559724c842800065ae0d0560",
+                "elapsed_ms": 1299,
+                "exit_code": 101,
+                "status": "completed",
+                "error_code": null,
+                "stdout": {
+                  "captured_bytes": 552,
+                  "sha256": "3b97b7cce2c86ee7f700a4d9f46ecda89a86f689b66dc1bbfef684c04c368ea4",
+                  "truncated": false
+                },
+                "stderr": {
+                  "captured_bytes": 275,
+                  "sha256": "1a71973baba2faaacf505188155ee95b9c1c652ae6e060451539267ec5d3f8ba",
+                  "truncated": false
+                },
+                "test_count": 2,
+                "failed_count": 1,
+                "failing_tests": [
+                  "rejects_around_token_spaces"
+                ],
+                "compiler_codes": []
+              },
+              "candidates": {
+                "direct": {
+                  "quality": "verified",
+                  "reason": "required_checks_passed",
+                  "changed_files": 1,
+                  "public": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--workspace",
+                      "--frozen",
+                      "--no-fail-fast",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "elapsed_ms": 1499,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 300,
+                      "sha256": "96b2bee5945933a07ed72cd1702e76374d307a47751d44672542317a5029e184",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 216,
+                      "sha256": "f3c436662f52545a68eb116ffb0847acd06a57f6116bc9ea3bb94ce2ca316514",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "hidden": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--frozen",
+                      "--test",
+                      "iroute_eval_hidden",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9",
+                    "elapsed_ms": 1443,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 193,
+                      "sha256": "0d2a51ff584a6003de11d1146426ccf913347773d70a191db49f4ff82cff498d",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 213,
+                      "sha256": "760d5c5f99ff9e1d43e2acaa4f01e5d4ab34079c0b0d7f45e8e21b547f936554",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "required_hidden": {
+                    "accepts_exact_token_on_crlf": "passed",
+                    "rejects_around_token_spaces": "passed"
+                  },
+                  "public_delta": {
+                    "new_failures": [],
+                    "existing_failures": [],
+                    "fixed_failures": [],
+                    "lost_tests": [],
+                    "new_failure_count": 0,
+                    "existing_failure_count": 0,
+                    "fixed_failure_count": 0,
+                    "lost_test_count": 0
+                  }
+                },
+                "routed": {
+                  "quality": "verified",
+                  "reason": "required_checks_passed",
+                  "changed_files": 1,
+                  "public": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--workspace",
+                      "--frozen",
+                      "--no-fail-fast",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "elapsed_ms": 1588,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 300,
+                      "sha256": "96b2bee5945933a07ed72cd1702e76374d307a47751d44672542317a5029e184",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 216,
+                      "sha256": "6c47a37433fbf3cfc93bc0e7e83a080943cedc4e4b38944129e6b457298af4d3",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "hidden": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--frozen",
+                      "--test",
+                      "iroute_eval_hidden",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9",
+                    "elapsed_ms": 1460,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 193,
+                      "sha256": "f7bf3b1d7d68d71662ac0ce9694834321c5b2b9d14b796f59b398336b3c24ff4",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 213,
+                      "sha256": "df5faaf9ce707aa383b1ed804f667abd5470b779e2ac90236bdce06b1de855eb",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "required_hidden": {
+                    "accepts_exact_token_on_crlf": "passed",
+                    "rejects_around_token_spaces": "passed"
+                  },
+                  "public_delta": {
+                    "new_failures": [],
+                    "existing_failures": [],
+                    "fixed_failures": [],
+                    "lost_tests": [],
+                    "new_failure_count": 0,
+                    "existing_failure_count": 0,
+                    "fixed_failure_count": 0,
+                    "lost_test_count": 0
+                  }
+                },
+                "coding_engine": {
+                  "quality": "verified",
+                  "reason": "required_checks_passed",
+                  "changed_files": 1,
+                  "public": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--workspace",
+                      "--frozen",
+                      "--no-fail-fast",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "elapsed_ms": 1059,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 300,
+                      "sha256": "96b2bee5945933a07ed72cd1702e76374d307a47751d44672542317a5029e184",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 216,
+                      "sha256": "06b206d2472dbec34cf0b674fe39d35cf31e1d628b7b8b76379a972b9bf9cbf2",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "hidden": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--frozen",
+                      "--test",
+                      "iroute_eval_hidden",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9",
+                    "elapsed_ms": 2468,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 193,
+                      "sha256": "0d2a51ff584a6003de11d1146426ccf913347773d70a191db49f4ff82cff498d",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 213,
+                      "sha256": "4892c2560df3a74d33a39a95207ed3d640d7f87ed6d3b69de8daeee2bef7f1dd",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "required_hidden": {
+                    "accepts_exact_token_on_crlf": "passed",
+                    "rejects_around_token_spaces": "passed"
+                  },
+                  "public_delta": {
+                    "new_failures": [],
+                    "existing_failures": [],
+                    "fixed_failures": [],
+                    "lost_tests": [],
+                    "new_failure_count": 0,
+                    "existing_failure_count": 0,
+                    "fixed_failure_count": 0,
+                    "lost_test_count": 0
+                  }
+                }
+              },
+              "comparisons_against_direct": {
+                "routed": {
+                  "source": "reported_observations",
+                  "elapsed_ms_delta": -432,
+                  "model_calls_delta": 0,
+                  "input_tokens_delta": 0,
+                  "output_tokens_delta": 0,
+                  "cost_usd_delta": 0.0
+                },
+                "coding_engine": {
+                  "source": "reported_observations",
+                  "elapsed_ms_delta": 2995,
+                  "model_calls_delta": 0,
+                  "input_tokens_delta": 32,
+                  "output_tokens_delta": 124,
+                  "cost_usd_delta": 0.0
+                }
+              }
+            }
+          ],
+          "totals": {
+            "direct": {
+              "verified": 1,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 0
+            },
+            "routed": {
+              "verified": 1,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 0
+            },
+            "coding_engine": {
+              "verified": 1,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 0
+            }
+          }
+        },
+        "evaluation_report_sha256": "6032df863a10d9ab1e77e2748e40c596c522d78538e5b01f0ccf2a71af74ceb7"
+      },
+      {
+        "id": "choose-repair",
+        "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF. Choose the candidate patch that meets the behavior requirement. Give the chosen patch name in the summary. Cite line 1 exactly: \"read_line keeps the input line ending.\"",
+        "prompt": "read_line keeps the input line ending.\nPatch trim: Removes spaces, tabs, and line endings before comparing.\nPatch raw: Compares the whole input including the line ending.\nPatch suffix: Removes LF or CRLF only. It preserves surrounding spaces.\nCurrent Rust line: Ok(answer.trim() == token)\n",
+        "order": [
+          "routed",
+          "coding_engine",
+          "direct"
+        ],
+        "option_order": [
+          "trim",
+          "raw",
+          "suffix"
+        ],
+        "producers": {
+          "routed": {
+            "elapsed_ms": 3454,
+            "run_id": "run-180a32b4-9d9a-478e-876f-e8c93239136f",
+            "model_calls": 1,
+            "input_tokens": 246,
+            "output_tokens": 203,
+            "api_cost_usd": 0,
+            "error": "no_unambiguous_patch",
+            "selected_patch": null,
+            "reply": {
+              "summary": "Patch trim: Removes spaces, tabs, and line endings before comparing. Patch raw: Compares the whole input including the line ending. Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces. Current Rust line: Ok(answer.trim() == token)",
+              "points": [
+                "1",
+                "2",
+                "3",
+                "4"
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null
+          },
+          "coding_engine": {
+            "elapsed_ms": 3095,
+            "run_id": "run-71a986bf-443f-47e9-bbbd-db22d4e08ca1",
+            "model_calls": 1,
+            "input_tokens": 278,
+            "output_tokens": 203,
+            "api_cost_usd": 0,
+            "error": "incomplete_report",
+            "selected_patch": null,
+            "reply": null,
+            "coding_context": {
+              "plan_id": "code-plan-f65c2a48-2cab-4747-9d71-c2922edf05e1",
+              "risk": "unknown",
+              "unknown_dependencies": 26,
+              "source_ranges": [
+                {
+                  "bytes": 33,
+                  "end_line": 35,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "target",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 34
+                },
+                {
+                  "bytes": 12,
+                  "end_line": 13,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "consumer",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 13
+                }
+              ],
+              "sent_source_line": "    Ok(answer.trim() == token)",
+              "producer_input_sha256": "551dbbc17f34941a6ca39c9f2b12bf498b7372f503f906ace33b6e61a9980138"
+            }
+          },
+          "direct": {
+            "elapsed_ms": 2489,
+            "model_calls": 1,
+            "input_tokens": 246,
+            "output_tokens": 203,
+            "api_cost_usd": 0,
+            "local_model_load_ns": 541627333,
+            "context_tokens": 2585,
+            "error": "no_unambiguous_patch",
+            "selected_patch": null,
+            "reply": {
+              "summary": "Patch trim: Removes spaces, tabs, and line endings before comparing. Patch raw: Compares the whole input including the line ending. Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces. Current Rust line: Ok(answer.trim() == token)",
+              "points": [
+                "1",
+                "2",
+                "3",
+                "4"
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null
+          }
+        },
+        "evaluation": null
+      },
+      {
+        "id": "choose-repair-reordered",
+        "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF. Choose the candidate patch that meets the behavior requirement. Give the chosen patch name in the summary. Cite line 1 exactly: \"read_line keeps the input line ending.\"",
+        "prompt": "read_line keeps the input line ending.\nPatch suffix: Removes LF or CRLF only. It preserves surrounding spaces.\nPatch raw: Compares the whole input including the line ending.\nPatch trim: Removes spaces, tabs, and line endings before comparing.\nCurrent Rust line: Ok(answer.trim() == token)\n",
+        "order": [
+          "coding_engine",
+          "direct",
+          "routed"
+        ],
+        "option_order": [
+          "suffix",
+          "raw",
+          "trim"
+        ],
+        "producers": {
+          "coding_engine": {
+            "elapsed_ms": 3099,
+            "run_id": "run-97575b7c-7443-49e2-9b20-ff322555b087",
+            "model_calls": 1,
+            "input_tokens": 278,
+            "output_tokens": 110,
+            "api_cost_usd": 0,
+            "error": "incomplete_report",
+            "selected_patch": null,
+            "reply": null,
+            "coding_context": {
+              "plan_id": "code-plan-8ee2c5ab-11ee-4920-bd54-d35d978ecb01",
+              "risk": "unknown",
+              "unknown_dependencies": 26,
+              "source_ranges": [
+                {
+                  "bytes": 33,
+                  "end_line": 35,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "target",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 34
+                },
+                {
+                  "bytes": 12,
+                  "end_line": 13,
+                  "path": "src/terminal_confirmation.rs",
+                  "role": "consumer",
+                  "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                  "start_line": 13
+                }
+              ],
+              "sent_source_line": "    Ok(answer.trim() == token)",
+              "producer_input_sha256": "65bd7d215a1b7ad5f57a7fc546d2fd6f66c20a712676c4abc33d8e67224192ea"
+            }
+          },
+          "direct": {
+            "elapsed_ms": 2758,
+            "model_calls": 1,
+            "input_tokens": 246,
+            "output_tokens": 227,
+            "api_cost_usd": 0,
+            "local_model_load_ns": 790693875,
+            "context_tokens": 2585,
+            "error": null,
+            "selected_patch": "suffix",
+            "reply": {
+              "summary": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+              "points": [
+                "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+                "Patch raw: Compares the whole input including the line ending.",
+                "Patch trim: Removes spaces, tabs, and line endings before comparing."
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 2,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch trim: Removes spaces, tabs, and line endings before comparing."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null,
+            "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f"
+          },
+          "routed": {
+            "elapsed_ms": 2581,
+            "run_id": "run-1e8ee978-901a-4c09-abd9-a5ccab20ef2c",
+            "model_calls": 1,
+            "input_tokens": 246,
+            "output_tokens": 227,
+            "api_cost_usd": 0,
+            "error": null,
+            "selected_patch": "suffix",
+            "reply": {
+              "summary": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+              "points": [
+                "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces.",
+                "Patch raw: Compares the whole input including the line ending.",
+                "Patch trim: Removes spaces, tabs, and line endings before comparing."
+              ],
+              "evidence": [
+                {
+                  "line": 1,
+                  "quote": "read_line keeps the input line ending."
+                },
+                {
+                  "line": 2,
+                  "quote": "Patch suffix: Removes LF or CRLF only. It preserves surrounding spaces."
+                },
+                {
+                  "line": 3,
+                  "quote": "Patch raw: Compares the whole input including the line ending."
+                },
+                {
+                  "line": 4,
+                  "quote": "Patch trim: Removes spaces, tabs, and line endings before comparing."
+                },
+                {
+                  "line": 5,
+                  "quote": "Current Rust line: Ok(answer.trim() == token)"
+                }
+              ]
+            },
+            "coding_context": null,
+            "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f"
+          }
+        },
+        "evaluation": {
+          "schema_version": 1,
+          "id": "eval-ae98dccb-9132-4622-9070-6ba06d2fbb6f",
+          "project_id": "bfc27420184687ffb09192df4d382ad4b549e334786b31c5adc70dbd8fa18610",
+          "protocol": "supplied_rust_patches",
+          "host_os": "macos",
+          "host_arch": "aarch64",
+          "evaluator_version": "0.1.0",
+          "elapsed_ms": 7498,
+          "evaluator_model_calls": 0,
+          "preview": {
+            "base_commit": "28213a56c68805e849f33a9c54064d1729932f65",
+            "image": "sha256:d7fc7de78bb8c1469933aeecbf801314d30d7d6e9f0578bba4cfa285bfa37fe6",
+            "timeout_seconds": 13,
+            "public_command": [
+              "/usr/local/cargo/bin/cargo",
+              "test",
+              "--workspace",
+              "--frozen",
+              "--no-fail-fast",
+              "--target-dir",
+              "/tmp/target"
+            ],
+            "hidden_command": [
+              "/usr/local/cargo/bin/cargo",
+              "test",
+              "--frozen",
+              "--test",
+              "iroute_eval_hidden",
+              "--target-dir",
+              "/tmp/target"
+            ],
+            "cases": [
+              {
+                "id": "choose-repair-reordered",
+                "goal": "Preserve spaces around an approval token so padded input is rejected, but accept an exact token followed by LF or CRLF.",
+                "target": "src/terminal_confirmation.rs",
+                "verification_level": "full",
+                "risk": "unknown",
+                "plan_id": "code-plan-8ee2c5ab-11ee-4920-bd54-d35d978ecb01",
+                "plan_sha256": "e1be9bc354cec4d6893fd311c92cf070aff7f2730d8a43e3663580d41f644454",
+                "baseline_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                "baseline_hidden_sha256": "8a2c22bd36a677fa831ca609a0e5f97d162ede96559724c842800065ae0d0560",
+                "hidden_fixture": {
+                  "path": "eval/hidden.rs.txt",
+                  "sha256": "786bedc09ae791dec6031b0622255b53d0417b6cf597937259cf0888700006e3"
+                },
+                "hidden_tests": [
+                  "accepts_exact_token_on_crlf",
+                  "rejects_around_token_spaces"
+                ],
+                "unknown_dependencies": 26,
+                "sources": [
+                  {
+                    "path": "Cargo.lock",
+                    "sha256": "ebad919f879bd1011cc17c4d78e0e30fafdbcf03e4248ee29b2d0524f5dfab9b"
+                  },
+                  {
+                    "path": "Cargo.toml",
+                    "sha256": "0a2e29c7c7ba003a891e2d343355bd49e7658fbc0deb8e94723f551604a5ea53"
+                  },
+                  {
+                    "path": "src/lib.rs",
+                    "sha256": "84ea66374c68238c430026e14f5f6d7ebb1c532bca930e058727866a420cc133"
+                  },
+                  {
+                    "path": "src/terminal_confirmation.rs",
+                    "sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244"
+                  }
+                ],
+                "candidates": {
+                  "direct": {
+                    "error": null,
+                    "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                    "target": {
+                      "path": "src/terminal_confirmation.rs",
+                      "before_sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                      "after_sha256": "13d8e29b0ff5cee426714a60af1c6d57ba35a3bd70ceb7ddec48bace7cbf3b7c"
+                    },
+                    "review_required": true,
+                    "static_review": {
+                      "syntax_valid": true,
+                      "public_surface": "unchanged",
+                      "public_changes": []
+                    },
+                    "observation_error": null,
+                    "review_error": null,
+                    "reported_observation": {
+                      "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+                      "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+                      "base_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "elapsed_ms": 2758,
+                      "model_calls": 1,
+                      "input_tokens": 246,
+                      "output_tokens": 227,
+                      "cost_usd": 0.0
+                    },
+                    "independent_review": {
+                      "reviewer": "Codex fixture review",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "approved": true,
+                      "findings": [
+                        {
+                          "line": 34,
+                          "quote": "Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+                          "detail": "The replacement removes exactly one CRLF or LF suffix and then compares the original remaining characters."
+                        }
+                      ]
+                    },
+                    "staged_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "staged_hidden_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9"
+                  },
+                  "routed": {
+                    "error": null,
+                    "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                    "target": {
+                      "path": "src/terminal_confirmation.rs",
+                      "before_sha256": "3125841bd197dab9031407012306aea8d466e5d11a30fb5a97822a2914eb5244",
+                      "after_sha256": "13d8e29b0ff5cee426714a60af1c6d57ba35a3bd70ceb7ddec48bace7cbf3b7c"
+                    },
+                    "review_required": true,
+                    "static_review": {
+                      "syntax_valid": true,
+                      "public_surface": "unchanged",
+                      "public_changes": []
+                    },
+                    "observation_error": null,
+                    "review_error": null,
+                    "reported_observation": {
+                      "model_revision": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+                      "conditions": "same Mac and model weights; cold model and disabled report cache; temperature 0; 512 generation tokens; one local call",
+                      "base_snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "elapsed_ms": 2581,
+                      "model_calls": 1,
+                      "input_tokens": 246,
+                      "output_tokens": 227,
+                      "cost_usd": 0.0
+                    },
+                    "independent_review": {
+                      "reviewer": "Codex fixture review",
+                      "patch_sha256": "671e28b0c0aa76151d41a9d357a740f03303b4dda88b70e1bc160f1cd653d72f",
+                      "approved": true,
+                      "findings": [
+                        {
+                          "line": 34,
+                          "quote": "Ok(answer.strip_suffix(\"\\r\\n\").or_else(|| answer.strip_suffix('\\n')).unwrap_or(&answer) == token)",
+                          "detail": "The replacement removes exactly one CRLF or LF suffix and then compares the original remaining characters."
+                        }
+                      ]
+                    },
+                    "staged_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "staged_hidden_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9"
+                  }
+                }
+              }
+            ],
+            "approval_sha256": "ee43d84b13e5fc88ca2108f0efaff0b9e9b3c96edb46caf82f75a3d6535315b7"
+          },
+          "results": [
+            {
+              "id": "choose-repair-reordered",
+              "baseline_public": {
+                "command": [
+                  "/usr/local/cargo/bin/cargo",
+                  "test",
+                  "--workspace",
+                  "--frozen",
+                  "--no-fail-fast",
+                  "--target-dir",
+                  "/tmp/target"
+                ],
+                "snapshot_sha256": "3888224583bf25f9c32386360a52dda0b54c4415a65957e938f2f858e239d0b8",
+                "elapsed_ms": 1724,
+                "exit_code": 0,
+                "status": "completed",
+                "error_code": null,
+                "stdout": {
+                  "captured_bytes": 300,
+                  "sha256": "81dfacf3875184933ff646d508f0dc33f5864e85e3519dbbcfe0fe72fc80784e",
+                  "truncated": false
+                },
+                "stderr": {
+                  "captured_bytes": 216,
+                  "sha256": "c0f514eff5b2ea388c932fa71d4e280a228dc7806539140007a6ecd7956135c3",
+                  "truncated": false
+                },
+                "test_count": 2,
+                "failed_count": 0,
+                "failing_tests": [],
+                "compiler_codes": []
+              },
+              "baseline_hidden": {
+                "command": [
+                  "/usr/local/cargo/bin/cargo",
+                  "test",
+                  "--frozen",
+                  "--test",
+                  "iroute_eval_hidden",
+                  "--target-dir",
+                  "/tmp/target"
+                ],
+                "snapshot_sha256": "8a2c22bd36a677fa831ca609a0e5f97d162ede96559724c842800065ae0d0560",
+                "elapsed_ms": 1231,
+                "exit_code": 101,
+                "status": "completed",
+                "error_code": null,
+                "stdout": {
+                  "captured_bytes": 552,
+                  "sha256": "3b97b7cce2c86ee7f700a4d9f46ecda89a86f689b66dc1bbfef684c04c368ea4",
+                  "truncated": false
+                },
+                "stderr": {
+                  "captured_bytes": 275,
+                  "sha256": "010d9f744c25458fa09e58a81a50c42903d8dba00b2af1ef8d563f159e68d2ee",
+                  "truncated": false
+                },
+                "test_count": 2,
+                "failed_count": 1,
+                "failing_tests": [
+                  "rejects_around_token_spaces"
+                ],
+                "compiler_codes": []
+              },
+              "candidates": {
+                "direct": {
+                  "quality": "verified",
+                  "reason": "required_checks_passed",
+                  "changed_files": 1,
+                  "public": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--workspace",
+                      "--frozen",
+                      "--no-fail-fast",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "elapsed_ms": 789,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 300,
+                      "sha256": "81dfacf3875184933ff646d508f0dc33f5864e85e3519dbbcfe0fe72fc80784e",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 216,
+                      "sha256": "f559760ab201e96285de6a35b8bb8bf1c9c4758d44e380c8e0813e3d264e1728",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "hidden": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--frozen",
+                      "--test",
+                      "iroute_eval_hidden",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9",
+                    "elapsed_ms": 926,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 193,
+                      "sha256": "0d2a51ff584a6003de11d1146426ccf913347773d70a191db49f4ff82cff498d",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 213,
+                      "sha256": "389d81e762bb7e003bcba6bdad11cf5dde827e9f2a4aa0af377cde9fa34b151d",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "required_hidden": {
+                    "accepts_exact_token_on_crlf": "passed",
+                    "rejects_around_token_spaces": "passed"
+                  },
+                  "public_delta": {
+                    "new_failures": [],
+                    "existing_failures": [],
+                    "fixed_failures": [],
+                    "lost_tests": [],
+                    "new_failure_count": 0,
+                    "existing_failure_count": 0,
+                    "fixed_failure_count": 0,
+                    "lost_test_count": 0
+                  }
+                },
+                "routed": {
+                  "quality": "verified",
+                  "reason": "required_checks_passed",
+                  "changed_files": 1,
+                  "public": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--workspace",
+                      "--frozen",
+                      "--no-fail-fast",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "8509e24dd0b0a437d8b8c5dbcf368b68774da6a93ab17e295298402f9508dc34",
+                    "elapsed_ms": 1514,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 300,
+                      "sha256": "96b2bee5945933a07ed72cd1702e76374d307a47751d44672542317a5029e184",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 216,
+                      "sha256": "7b8a1083fb0baf2f7e51924c96deb6b12274d8cd9df44ebbdfe705c4bdc47809",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "hidden": {
+                    "command": [
+                      "/usr/local/cargo/bin/cargo",
+                      "test",
+                      "--frozen",
+                      "--test",
+                      "iroute_eval_hidden",
+                      "--target-dir",
+                      "/tmp/target"
+                    ],
+                    "snapshot_sha256": "3ba01cfeda97919e8cfdc36ca172c8eaaaa3e8774c5dc8a80635a505b05c54f9",
+                    "elapsed_ms": 1186,
+                    "exit_code": 0,
+                    "status": "completed",
+                    "error_code": null,
+                    "stdout": {
+                      "captured_bytes": 193,
+                      "sha256": "f7bf3b1d7d68d71662ac0ce9694834321c5b2b9d14b796f59b398336b3c24ff4",
+                      "truncated": false
+                    },
+                    "stderr": {
+                      "captured_bytes": 213,
+                      "sha256": "e0496856db888d1e8ff7987d9f85dba8315533da8ce4c08897b2140bf55e8cd7",
+                      "truncated": false
+                    },
+                    "test_count": 2,
+                    "failed_count": 0,
+                    "failing_tests": [],
+                    "compiler_codes": []
+                  },
+                  "required_hidden": {
+                    "accepts_exact_token_on_crlf": "passed",
+                    "rejects_around_token_spaces": "passed"
+                  },
+                  "public_delta": {
+                    "new_failures": [],
+                    "existing_failures": [],
+                    "fixed_failures": [],
+                    "lost_tests": [],
+                    "new_failure_count": 0,
+                    "existing_failure_count": 0,
+                    "fixed_failure_count": 0,
+                    "lost_test_count": 0
+                  }
+                },
+                "coding_engine": {
+                  "quality": "not_evaluated",
+                  "reason": "no_candidate",
+                  "changed_files": 0,
+                  "public": null,
+                  "hidden": null,
+                  "required_hidden": {},
+                  "public_delta": null
+                }
+              },
+              "comparisons_against_direct": {
+                "routed": {
+                  "source": "reported_observations",
+                  "elapsed_ms_delta": -177,
+                  "model_calls_delta": 0,
+                  "input_tokens_delta": 0,
+                  "output_tokens_delta": 0,
+                  "cost_usd_delta": 0.0
+                }
+              }
+            }
+          ],
+          "totals": {
+            "direct": {
+              "verified": 1,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 0
+            },
+            "routed": {
+              "verified": 1,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 0
+            },
+            "coding_engine": {
+              "verified": 0,
+              "partial": 0,
+              "failed": 0,
+              "not_evaluated": 1
+            }
+          }
+        },
+        "evaluation_report_sha256": "5ead960d85d7bd778219c7830e5c786453016b2b02987945d5267e89cf792277"
+      }
+    ]
+  }
+}
