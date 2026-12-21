@@ -3,12 +3,15 @@
 //! The engine reports a phase when it starts one. On a terminal the current
 //! phase is one line that is redrawn in place with a spinner and the seconds
 //! it has taken, and it becomes a finished line when the next phase starts.
-//! Redrawing uses a carriage return and padding only, so it needs no cursor
-//! control beyond what every terminal that is not `dumb` has.
+//! Redrawing uses a carriage return and padding, with line wrapping off
+//! around the frame so that a narrow terminal cuts it instead of scrolling.
 
 use std::{
     io::{self, Write},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -24,6 +27,12 @@ const BRAILLE_FRAMES: [&str; 10] = [
 /// redrawn in place, and the terminal's width is not known.
 const LIVE_PHASE: usize = 60;
 const REDRAW: Duration = Duration::from_millis(100);
+/// Line wrapping off and on. A live frame is written between the two, so a
+/// frame wider than the terminal is cut at the edge. With wrapping on it
+/// would take a second row, and every redraw would push a new row onto the
+/// screen.
+const NO_WRAP: &str = "\u{1b}[?7l";
+const WRAP: &str = "\u{1b}[?7h";
 
 /// Filters a message and keeps it on one line.
 fn single_line(message: &str) -> String {
@@ -156,18 +165,19 @@ impl Tracker {
         self.phase.is_some()
     }
 
-    /// Returns to the start of the live line and writes over all of it.
-    fn over(&mut self, line: &str) -> String {
-        let padding = self.drawn.saturating_sub(width(line));
-        self.drawn = width(line);
-        format!("\r{line}{}", " ".repeat(padding))
+    /// A frame written over the live line, with wrapping off around it.
+    fn draw(&mut self, frame: &str, first: bool) -> String {
+        let padding = self.drawn.saturating_sub(width(frame));
+        self.drawn = width(frame);
+        let carriage = if first { "" } else { "\r" };
+        format!("{NO_WRAP}{carriage}{frame}{}{WRAP}", " ".repeat(padding))
     }
 
-    /// Clears the frame and returns to the start of its line.
+    /// Blanks the frame and returns to the start of its line.
     fn wipe(&mut self) -> String {
         let blank = " ".repeat(self.drawn);
         self.drawn = 0;
-        format!("\r{blank}\r")
+        format!("{NO_WRAP}\r{blank}\r{WRAP}")
     }
 
     fn end(&mut self, completed: bool, now: Instant) -> Ended {
@@ -183,10 +193,8 @@ impl Tracker {
         } else {
             stopped(self.style, &phase.text, elapsed)
         };
-        let mut text = self.over(&line);
-        self.drawn = 0;
-        text.push('\n');
-        Ended::Kept(text)
+        // The line that stays is written with wrapping on, like any other.
+        Ended::Kept(format!("{}{line}\n", self.wipe()))
     }
 
     /// A message from the engine: a note, or the start of the next phase.
@@ -203,11 +211,10 @@ impl Tracker {
         self.tick = 0;
         let first = frame(self.style, message, 0, self.tick);
         let text = match ended {
-            Ended::Idle => first.clone(),
-            Ended::Kept(text) => text + &first,
-            Ended::Dropped => self.over(&first),
+            Ended::Idle => self.draw(&first, true),
+            Ended::Kept(text) => text + &self.draw(&first, true),
+            Ended::Dropped => self.draw(&first, false),
         };
-        self.drawn = width(&first);
         self.phase = Some(Phase {
             text: message.to_owned(),
             started: now,
@@ -225,7 +232,7 @@ impl Tracker {
             now.duration_since(phase.started).as_secs(),
             self.tick,
         );
-        Some(self.over(&next))
+        Some(self.draw(&next, false))
     }
 
     /// Ends the live phase, as completed or as stopped.
@@ -274,8 +281,11 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Writes while holding the state, so a redraw cannot land between
+    /// working out the text and writing it.
     fn finish(&self, completed: bool) {
-        let text = self.lock().tracker.finish(completed, Instant::now());
+        let mut state = self.lock();
+        let text = state.tracker.finish(completed, Instant::now());
         write(&text);
     }
 }
@@ -305,9 +315,15 @@ pub fn settle() {
     }
 }
 
+/// Whether a message is a route that the person at the terminal gets to see.
+fn shows_route(liveness: Liveness, message: &str) -> bool {
+    liveness != Liveness::Off && message.starts_with("Route  ")
+}
+
 /// Progress for one process: off, a line for each message, or the live line.
 pub struct ProgressLine {
     liveness: Liveness,
+    route_shown: AtomicBool,
     shared: Option<Arc<Shared>>,
     redraw: Option<JoinHandle<()>>,
 }
@@ -318,6 +334,7 @@ impl ProgressLine {
         if liveness != Liveness::Live {
             return Self {
                 liveness,
+                route_shown: AtomicBool::new(false),
                 shared: None,
                 redraw: None,
             };
@@ -339,22 +356,29 @@ impl ProgressLine {
         };
         Self {
             liveness,
+            route_shown: AtomicBool::new(false),
             shared: Some(shared),
             redraw,
         }
     }
 
-    /// Whether progress, and with it the task and route of a run, is shown.
-    pub fn is_shown(&self) -> bool {
-        self.liveness != Liveness::Off
+    /// Whether this command's route was shown, which a result then does not
+    /// repeat. Asking clears it.
+    pub fn take_route_shown(&self) -> bool {
+        self.route_shown.swap(false, Ordering::Relaxed)
     }
 
     /// A message from the engine.
     pub fn report(&self, message: &str) {
+        if shows_route(self.liveness, message) {
+            self.route_shown.store(true, Ordering::Relaxed);
+        }
         match (&self.shared, self.liveness) {
             (Some(shared), _) => {
-                let text = shared.lock().tracker.report(message, Instant::now());
+                let mut state = shared.lock();
+                let text = state.tracker.report(message, Instant::now());
                 write(&text);
+                drop(state);
                 shared.wake.notify_all();
             }
             (None, Liveness::Lines) => write(&format!("{}\n", terminal_text(message))),
@@ -364,6 +388,7 @@ impl ProgressLine {
 
     /// Ends the live phase when a command returns.
     pub fn finish(&self, completed: bool) {
+        self.route_shown.store(false, Ordering::Relaxed);
         if let Some(shared) = &self.shared {
             shared.finish(completed);
         }
@@ -548,6 +573,18 @@ mod tests {
         start + Duration::from_secs(seconds)
     }
 
+    /// A live frame as it is written: with line wrapping off around it, so
+    /// a frame wider than the terminal is cut instead of pushing a new row
+    /// onto the screen at every redraw.
+    fn live(frame: &str) -> String {
+        format!("\u{1b}[?7l{frame}\u{1b}[?7h")
+    }
+
+    /// The frame of the given width blanked in place.
+    fn wiped(width: usize) -> String {
+        live(&format!("\r{}\r", " ".repeat(width)))
+    }
+
     #[test]
     fn a_run_draws_notes_then_a_live_phase_that_becomes_a_finished_line() {
         let start = Instant::now();
@@ -556,21 +593,25 @@ mod tests {
         assert_eq!(tracker.report("Run run-1", start), "Run run-1\n");
         assert_eq!(
             tracker.report("Generating structured report", start),
-            "- Generating structured report   0s"
+            live("- Generating structured report   0s")
         );
         assert_eq!(
-            tracker.tick(after(start, 2)).as_deref(),
-            Some("\r\\ Generating structured report   2s")
+            tracker.tick(after(start, 2)),
+            Some(live("\r\\ Generating structured report   2s"))
         );
+        // The frame is blanked, then the finished line is written with
+        // wrapping on, so a long one wraps like any other line.
         assert_eq!(
             tracker.report("Verifying report draft", after(start, 3)),
-            "\rok Generating structured report   3s\n- Verifying report draft   0s"
+            format!(
+                "{}ok Generating structured report   3s\n{}",
+                wiped(35),
+                live("- Verifying report draft   0s")
+            )
         );
-        // The finished line is shorter than the frame it replaces, so it is
-        // padded to cover the frame's last four characters.
         assert_eq!(
             tracker.finish(true, after(start, 3)),
-            "\rok Verifying report draft    \n"
+            format!("{}ok Verifying report draft\n", wiped(29))
         );
         assert_eq!(tracker.tick(after(start, 4)), None);
         assert_eq!(tracker.finish(true, after(start, 4)), "");
@@ -583,13 +624,16 @@ mod tests {
         tracker.report("Generating structured report", start);
         assert_eq!(
             tracker.finish(false, after(start, 5)),
-            "\r   Generating structured report   5s\n"
+            format!("{}   Generating structured report   5s\n", wiped(35))
         );
 
         tracker.report("Generating structured report", start);
         assert_eq!(
             tracker.report("Run run-2", after(start, 1)),
-            "\rok Generating structured report   1s\nRun run-2\n"
+            format!(
+                "{}ok Generating structured report   1s\nRun run-2\n",
+                wiped(35)
+            )
         );
         assert_eq!(tracker.finish(true, after(start, 1)), "");
     }
@@ -600,40 +644,58 @@ mod tests {
         let mut tracker = Tracker::new(Style::PLAIN, false);
         assert_eq!(
             tracker.report("Checking configured model", start),
-            "- Checking configured model   0s"
+            live("- Checking configured model   0s")
         );
         // The next phase is drawn over the one that took no time.
         assert_eq!(
             tracker.report("Generating structured report", start),
-            "\r- Generating structured report   0s"
+            live("\r- Generating structured report   0s")
         );
         assert_eq!(
             tracker.report("Verifying report draft", after(start, 14)),
-            "\rok Generating structured report   14s\n- Verifying report draft   0s"
+            format!(
+                "{}ok Generating structured report   14s\n{}",
+                wiped(35),
+                live("- Verifying report draft   0s")
+            )
         );
         // A shorter frame is padded over the longer one it replaces.
         assert_eq!(
             tracker.report("Saved", after(start, 14)),
-            format!("\r- Saved   0s{}", " ".repeat(17))
+            live(&format!("\r- Saved   0s{}", " ".repeat(17)))
         );
-        // A note starts on a line of its own, so the frame is wiped first.
+        // A note starts on a line of its own, so the frame is blanked first.
         assert_eq!(
             tracker.report("Run run-2", after(start, 14)),
-            format!("\r{}\rRun run-2\n", " ".repeat(12))
+            format!("{}Run run-2\n", wiped(12))
         );
         tracker.report("Report committed", after(start, 14));
-        assert_eq!(
-            tracker.finish(true, after(start, 14)),
-            format!("\r{}\r", " ".repeat(23))
-        );
+        assert_eq!(tracker.finish(true, after(start, 14)), wiped(23));
         assert_eq!(tracker.finish(true, after(start, 14)), "");
 
         // A phase that stopped is always kept: it says where the work was.
         tracker.report("Report committed", start);
         assert_eq!(
             tracker.finish(false, start),
-            format!("\r   Report committed{}\n", " ".repeat(4))
+            format!("{}   Report committed\n", wiped(23))
         );
+    }
+
+    #[test]
+    fn a_line_remembers_whether_it_showed_the_route_of_this_command() {
+        let route = "Route  worker -> ollama/m - effort low";
+        assert!(shows_route(Liveness::Live, route));
+        assert!(shows_route(Liveness::Lines, route));
+        assert!(!shows_route(Liveness::Off, route));
+        assert!(!shows_route(
+            Liveness::Live,
+            "Task   summary - complexity 1 - risk low"
+        ));
+        assert!(!shows_route(Liveness::Live, "Routed elsewhere"));
+
+        let off = ProgressLine::new(Liveness::Off, Style::PLAIN, false);
+        off.report(route);
+        assert!(!off.take_route_shown());
     }
 
     #[test]
@@ -654,8 +716,8 @@ mod tests {
     #[test]
     fn a_line_that_is_off_shows_nothing_and_says_so() {
         let line = ProgressLine::new(Liveness::Off, Style::PLAIN, false);
-        assert!(!line.is_shown());
         line.report("Generating structured report");
         line.finish(true);
+        assert!(!line.take_route_shown());
     }
 }

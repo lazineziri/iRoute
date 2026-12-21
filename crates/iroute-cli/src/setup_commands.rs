@@ -86,8 +86,8 @@ pub fn setup(
             }
             // An empty answer leaves the setting alone, which keeps it on
             // `auto` in a new project: each task then picks its own model
-            // and effort.
-            let _ = write!(prompt, "Worker model [auto] ");
+            // and effort. The brackets show what the empty answer keeps.
+            prompt.push_str(&model_prompt(&effective.config.slots.worker.model));
             let model = ask(&prompt)?;
             if !model.is_empty() && model != "auto" && !models.iter().any(|entry| entry.id == model)
             {
@@ -95,7 +95,7 @@ pub fn setup(
                     "Choose auto or a listed provider-qualified model ID.",
                 ));
             }
-            let input = ask("Default effort [auto] (auto, low, medium, high or max) ")?;
+            let input = ask(&effort_prompt(effective.config.execution.effort))?;
             let effort = if input.is_empty() {
                 None
             } else {
@@ -132,6 +132,30 @@ pub fn setup(
         _ => return Err(Failure::invalid_arguments("Choose 0, 1, or 2.")),
     }
     diagnostics(paths, &load()?, false, style, true)
+}
+
+/// The worker model question. The brackets show what an empty answer keeps.
+fn model_prompt(current: &str) -> String {
+    if current == "auto" {
+        "Worker model [auto] ".to_owned()
+    } else {
+        format!(
+            "Worker model [{}] (type auto to let iRoute choose) ",
+            terminal_text(current)
+        )
+    }
+}
+
+/// The effort question. The brackets show what an empty answer keeps.
+fn effort_prompt(current: iroute_core::Effort) -> String {
+    if current == iroute_core::Effort::Auto {
+        "Default effort [auto] (auto, low, medium, high or max) ".to_owned()
+    } else {
+        format!(
+            "Default effort [{}] (auto follows the task; or low, medium, high, max) ",
+            iroute_app::classify::effort_name(current)
+        )
+    }
 }
 
 fn ask(prompt: &str) -> Result<String, Failure> {
@@ -330,4 +354,32 @@ fn missing_task() -> Failure {
         "unknown_task",
         "No task with that ID exists in the selected project run.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use iroute_core::Effort;
+
+    use super::*;
+
+    #[test]
+    fn the_prompts_show_what_an_empty_answer_keeps() {
+        assert_eq!(model_prompt("auto"), "Worker model [auto] ");
+        assert_eq!(
+            model_prompt("ollama/small:latest"),
+            "Worker model [ollama/small:latest] (type auto to let iRoute choose) "
+        );
+        assert_eq!(
+            model_prompt("ollama/sm\u{1b}[2Jall"),
+            "Worker model [ollama/sm[2Jall] (type auto to let iRoute choose) "
+        );
+        assert_eq!(
+            effort_prompt(Effort::Auto),
+            "Default effort [auto] (auto, low, medium, high or max) "
+        );
+        assert_eq!(
+            effort_prompt(Effort::Medium),
+            "Default effort [medium] (auto follows the task; or low, medium, high, max) "
+        );
+    }
 }

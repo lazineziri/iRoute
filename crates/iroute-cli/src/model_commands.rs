@@ -444,6 +444,20 @@ pub fn effort(
             level
         }
     };
+    if effort == iroute_core::Effort::Auto {
+        // `auto` has no limit of its own: each task picks a level.
+        let limit = routing::effort_output_limit;
+        return report(json!({
+            "effort": effort,
+            "max_output_tokens": null,
+            "follows_task": {
+                "low": limit(iroute_core::Effort::Low),
+                "medium": limit(iroute_core::Effort::Medium),
+                "high": limit(iroute_core::Effort::High),
+                "max": limit(iroute_core::Effort::Max),
+            },
+        }));
+    }
     report(json!({"effort": effort, "max_output_tokens": routing::effort_output_limit(effort)}))
 }
 

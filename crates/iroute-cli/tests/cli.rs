@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 mod workflow;
 
@@ -571,4 +571,25 @@ fn diagnostics_filter_control_characters_out_of_the_project_path() {
         assert!(!text.contains('\u{1b}'), "{text:?}");
         assert!(!text.contains('\u{202e}'), "{text:?}");
     }
+}
+
+#[test]
+fn effort_show_states_a_limit_only_for_a_fixed_level() {
+    let project = tempfile::tempdir().unwrap();
+    structured(&invoke(project.path(), &["init", "--json"]), 0);
+    let shown = structured(&invoke(project.path(), &["effort", "show", "--json"]), 0);
+    assert_eq!(shown["data"]["effort"], "auto");
+    assert!(shown["data"]["max_output_tokens"].is_null());
+    assert_eq!(
+        shown["data"]["follows_task"],
+        json!({"low": 512, "medium": 1024, "high": 1536, "max": 2048})
+    );
+    let set = structured(
+        &invoke(project.path(), &["effort", "set", "high", "--json"]),
+        0,
+    );
+    assert_eq!(
+        set["data"],
+        json!({"effort": "high", "max_output_tokens": 1536})
+    );
 }

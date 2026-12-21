@@ -246,7 +246,6 @@ fn handle(
         argument,
     } = turn;
     let progress = &|message: &str| line.report(message);
-    let route_shown = line.is_shown();
     match command {
         "/help" => Ok(Response::new(json!({}), render::help(Style::PLAIN))
             .styled(style, || render::help(style))),
@@ -311,7 +310,7 @@ fn handle(
                 },
                 progress,
             )?;
-            styled_report(result, style, route_shown)
+            styled_report(result, style, line.take_route_shown())
         }
         "/context" => crate::repository_preview_response(execution::preview_repository(
             paths,
@@ -342,7 +341,7 @@ fn handle(
             styled_report(
                 execution::resume(paths, &config.config, &run_id, false, progress)?,
                 style,
-                route_shown,
+                line.take_route_shown(),
             )
         }
         "" => styled_report(
@@ -364,7 +363,7 @@ fn handle(
                 progress,
             )?,
             style,
-            route_shown,
+            line.take_route_shown(),
         ),
         _ => Err(Failure::invalid_arguments(
             "Unknown session command. Use /help.",
@@ -419,10 +418,7 @@ fn write_line(text: &str) -> Result<(), Failure> {
 /// was filtered when it was drawn. Any other text may name files, models or
 /// goals, so it is filtered here.
 fn shown(response: &Response) -> String {
-    match &response.styled {
-        Some(drawn) => drawn.clone(),
-        None => terminal_text(&response.text),
-    }
+    response.printed(true)
 }
 
 /// Writes text the renderer drew, or text that `shown` has filtered.

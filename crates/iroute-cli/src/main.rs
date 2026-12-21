@@ -66,9 +66,16 @@ impl Response {
         self
     }
 
-    /// What to print: the terminal drawing when there is one.
-    fn display(&self) -> &str {
-        self.styled.as_deref().unwrap_or(&self.text)
+    /// What to print. A drawing made by the renderer goes out as it is: its
+    /// colour sequences are its own, and every name in it was filtered when
+    /// it was drawn. Any other text may name files, models or goals, so on a
+    /// terminal it is filtered. A pipe or a file gets it as it is.
+    fn printed(&self, terminal: bool) -> String {
+        match &self.styled {
+            Some(drawn) => drawn.clone(),
+            None if terminal => render::terminal_text(&self.text),
+            None => self.text.clone(),
+        }
     }
 }
 
@@ -152,7 +159,12 @@ fn main() -> ExitCode {
                 });
                 writeln!(io::stdout().lock(), "{json}")
             } else {
-                writeln!(io::stdout().lock(), "{}", response.display().trim_end())
+                let terminal = io::stdout().is_terminal();
+                writeln!(
+                    io::stdout().lock(),
+                    "{}",
+                    response.printed(terminal).trim_end()
+                )
             };
             if let Err(error) = output {
                 eprintln!("iroute: Could not write result: {error}");
@@ -432,7 +444,7 @@ fn dispatch(cli: Cli, line: &progress::ProgressLine) -> Result<Response, Failure
                 },
                 progress,
             )?;
-            styled_report(result, style, line.is_shown())
+            styled_report(result, style, line.take_route_shown())
         }
         Some(Command::Resume {
             run_id,
@@ -450,7 +462,7 @@ fn dispatch(cli: Cli, line: &progress::ProgressLine) -> Result<Response, Failure
                 allow_remote,
                 progress,
             )?;
-            styled_report(result, style, line.is_shown())
+            styled_report(result, style, line.take_route_shown())
         }
         Some(Command::Review {
             path,
@@ -484,7 +496,7 @@ fn dispatch(cli: Cli, line: &progress::ProgressLine) -> Result<Response, Failure
                 },
                 progress,
             )?;
-            styled_report(result, style, line.is_shown())
+            styled_report(result, style, line.take_route_shown())
         }
         Some(Command::Auth(command)) => {
             let paths = paths()?;
@@ -903,4 +915,25 @@ fn missing_key() -> Failure {
 
 fn json_value(value: impl Serialize) -> Result<Value, Failure> {
     serde_json::to_value(value).map_err(|_| Failure::internal("Could not serialize result"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_the_renderer_did_not_draw_is_filtered_on_a_terminal() {
+        let hostile = "src/ev\u{1b}[2Jil.rs\u{202e}\nnext line";
+        let response = Response::new(json!({}), hostile);
+        assert_eq!(response.printed(true), "src/ev[2Jil.rs\nnext line");
+        // A pipe or a file gets the text as it is.
+        assert_eq!(response.printed(false), hostile);
+
+        let colour = render::Style {
+            color: true,
+            unicode: true,
+        };
+        let drawn = Response::new(json!({}), hostile).styled(colour, || render::help(colour));
+        assert_eq!(drawn.printed(true), render::help(colour));
+    }
 }
