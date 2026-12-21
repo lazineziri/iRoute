@@ -462,7 +462,7 @@ impl<'a> Route<'a> {
                 || is_api_provider(&provider.kind)
         }) {
             return Err(unavailable(
-                "Configure an Ollama, OpenAI, or Anthropic provider before running a task.",
+                "Configure an Ollama, OpenAI, or Anthropic provider before running a task. Run 'iroute setup' to add one.",
             ));
         }
         let slot = options.position.slot(&config.slots);

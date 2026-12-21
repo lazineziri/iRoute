@@ -195,6 +195,16 @@ pub fn raise(effort: Effort) -> Effort {
     }
 }
 
+pub const fn effort_name(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Auto => "auto",
+        Effort::Low => "low",
+        Effort::Medium => "medium",
+        Effort::High => "high",
+        Effort::Max => "max",
+    }
+}
+
 /// The slot that checks a high-risk draft written by `route`.
 pub fn check_position(route: Position) -> Position {
     if route == Position::Architect {
@@ -504,6 +514,10 @@ mod tests {
         assert_eq!(
             [Risk::Low.name(), Risk::Medium.name(), Risk::High.name()],
             ["low", "medium", "high"]
+        );
+        assert_eq!(
+            [Auto, Low, Medium, High, Max].map(effort_name),
+            ["auto", "low", "medium", "high", "max"]
         );
     }
 }

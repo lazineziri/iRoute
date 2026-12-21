@@ -88,11 +88,10 @@ fn precedence_is_ordered_and_traces_the_mandatory_ceiling() {
         .iter()
         .map(|change| change.value.as_str().unwrap())
         .collect();
+    // The first entry is the built-in default, which is `auto`.
     assert_eq!(
         efforts,
-        [
-            "medium", "low", "high", "max", "low", "auto", "medium", "max"
-        ]
+        ["auto", "low", "high", "max", "low", "auto", "medium", "max"]
     );
     assert_eq!(result.config.execution.effort, Effort::Max);
     assert_eq!(result.config.execution.profile, Profile::LocalOnly);

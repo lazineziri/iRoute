@@ -35,6 +35,7 @@ mod repository;
 mod repository_index;
 mod routing;
 mod setup;
+mod task_route;
 
 const SHOW_OK: &str = r#"{"capabilities":["completion"]}"#;
 const MODEL: &str = "test-model";
@@ -178,7 +179,8 @@ fn run_verifies_source_saves_exports_and_commits_the_journal() {
     assert_eq!(requests[0]["model"], MODEL);
     assert_eq!(requests[1]["stream"], true);
     assert!(requests[1].get("tools").is_none());
-    assert_eq!(requests[1]["options"]["num_predict"], 1024);
+    // "Summarize the notes" is a summary, which runs at low effort.
+    assert_eq!(requests[1]["options"]["num_predict"], 512);
     let user_prompt: Value =
         serde_json::from_str(requests[1]["messages"][1]["content"].as_str().unwrap()).unwrap();
     assert_eq!(

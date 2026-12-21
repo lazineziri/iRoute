@@ -342,6 +342,7 @@ fn handle(
                 verify_with: None,
                 reuse: false,
                 chatgpt_preview: None,
+                auto_route: true,
             },
             progress,
         )?),

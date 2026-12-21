@@ -4,8 +4,8 @@ use std::{
 };
 
 use iroute_core::{
-    Budget, Config, OutputFormat, Position,
-    report::{DRAFT_TASK, ModelReview, PATCH_TASK, TaskPlan, TaskResult},
+    Budget, Config, Effort, OutputFormat, Position,
+    report::{DRAFT_TASK, ModelReview, PATCH_TASK, REVIEW_TASK, TaskPlan, TaskResult},
 };
 use iroute_storage::{
     CompletedRun, RecoverySpec, ReportCheckpoint, RunCandidate, Store, StoredArtifact,
@@ -75,6 +75,18 @@ pub fn resume(
         .map_err(|error| error.with_run(run_id))
 }
 
+/// The effort a resumed run works at. A run planned while the effort was
+/// `auto` keeps the level chosen for it then, so its limits and digests are
+/// the ones it started with. An effort fixed since then still wins, and the
+/// stale-config check decides whether the run may continue.
+fn resume_effort(current: Effort, planned: Effort) -> Effort {
+    if current == Effort::Auto {
+        planned
+    } else {
+        current
+    }
+}
+
 pub(super) fn valid_run_id(run_id: &str) -> bool {
     run_id
         .strip_prefix("run-")
@@ -95,6 +107,9 @@ fn resume_run(
     let mut store = open_store(paths)?;
     let _lock = lock_run(paths, run_id)?;
     let snapshot = store.load_run(run_id)?.ok_or_else(unknown_run)?;
+    let mut resumed = config.clone();
+    resumed.execution.effort = resume_effort(config.execution.effort, snapshot.plan.effort);
+    let config = &resumed;
     if snapshot.canonical_root != root_name(paths)?
         || snapshot.plan.project_id != digest(root_name(paths)?.as_bytes())
     {
@@ -183,7 +198,8 @@ fn resume_run(
         .map(|path| resolve_export(paths, &config.security, Path::new(path)))
         .transpose()?;
     if let Some(completed) = snapshot.completed {
-        return completed_outcome(
+        let task_route = super::task_route(&snapshot.plan, &completed.result);
+        let mut outcome = completed_outcome(
             paths,
             run_id,
             snapshot.plan.id,
@@ -191,7 +207,9 @@ fn resume_run(
             completed,
             store.load_review(run_id)?,
             DRAFT_TASK,
-        );
+        )?;
+        outcome.task_route = task_route;
+        return Ok(outcome);
     }
     let request = snapshot.recovery.ok_or_else(|| {
         RunError::recovery(
@@ -430,6 +448,20 @@ impl ReportRun<'_> {
                         "Review routing settings changed. Restore the settings or start a new run.",
                     ));
                 }
+                // A check the user did not ask for prefers a model other
+                // than the one that wrote the draft.
+                let avoid = self
+                    .plan
+                    .tasks
+                    .iter()
+                    .any(|task| {
+                        task.id == REVIEW_TASK
+                            && task
+                                .capabilities
+                                .iter()
+                                .any(|tag| tag == super::INDEPENDENT_MODEL_TAG)
+                    })
+                    .then(|| format!("{}/{}", result.executor.provider, result.executor.model));
                 self.perform_review(
                     store,
                     &draft,
@@ -437,6 +469,7 @@ impl ReportRun<'_> {
                         position,
                         ..options
                     },
+                    avoid,
                     progress,
                 )?
             };
@@ -490,6 +523,7 @@ impl ReportRun<'_> {
             cache,
         )?;
         progress("Report committed");
+        let task_route = super::task_route(&self.plan, &result);
         Ok(RunOutcome {
             plan_id: self.plan.id.clone(),
             artifact_path: artifact,
@@ -497,6 +531,7 @@ impl ReportRun<'_> {
             export_path: self.export.clone(),
             result,
             review,
+            task_route,
         })
     }
 
@@ -651,6 +686,7 @@ pub(super) fn completed_outcome(
         export_path: export,
         result: completed.result,
         review,
+        task_route: None,
     })
 }
 
@@ -737,5 +773,17 @@ pub(super) fn media_type(format: OutputFormat) -> &'static str {
     match format {
         OutputFormat::Md => "text/markdown",
         OutputFormat::Json => "application/json",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resumed_run_keeps_its_planned_effort_unless_one_is_fixed() {
+        assert_eq!(resume_effort(Effort::Auto, Effort::High), Effort::High);
+        assert_eq!(resume_effort(Effort::Auto, Effort::Auto), Effort::Auto);
+        assert_eq!(resume_effort(Effort::Low, Effort::High), Effort::Low);
     }
 }

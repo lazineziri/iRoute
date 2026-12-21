@@ -346,6 +346,7 @@ fn drive(
                             budget: &budget,
                             sources,
                         }),
+                        avoid: None,
                     },
                     progress,
                 )?;
@@ -422,6 +423,7 @@ fn drive(
         export_path: run.export.clone(),
         result,
         review: None,
+        task_route: None,
     })
 }
 

@@ -575,6 +575,7 @@ fn publish(
         export_path: None,
         result,
         review: None,
+        task_route: None,
     })
 }
 

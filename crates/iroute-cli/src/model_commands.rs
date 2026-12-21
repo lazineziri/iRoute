@@ -317,6 +317,7 @@ fn model_test(
             verify_with: None,
             reuse: false,
             chatgpt_preview: None,
+            auto_route: false,
         },
         |_| {},
     )?;

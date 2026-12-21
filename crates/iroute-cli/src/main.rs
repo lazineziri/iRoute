@@ -7,6 +7,7 @@ mod grammar;
 mod history_commands;
 mod model_commands;
 mod patch_approval;
+mod render;
 #[cfg(all(feature = "coding", any(target_os = "linux", target_os = "macos")))]
 mod repository_commands;
 mod resume_selection;
@@ -375,10 +376,12 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
                     "--image requires --tool cargo-test.",
                 ));
             }
+            let auto_route = slot.is_none();
             let result = execution::run(
                 &paths,
                 &config(&paths)?.config,
                 RunRequest {
+                    auto_route,
                     goal: &goal,
                     input: input.as_deref(),
                     output: output.as_deref(),
@@ -572,11 +575,16 @@ fn execute(cli: Cli) -> Result<Response, Failure> {
 }
 
 fn report_response(result: RunOutcome) -> Result<Response, Failure> {
-    let mut text = format!(
+    let mut text = String::new();
+    if let Some(route) = &result.task_route {
+        text.push_str(&render::route_lines(render::Style::PLAIN, route));
+        text.push('\n');
+    }
+    text.push_str(&format!(
         "Verified report for {}\n{}",
         result.result.run_id,
         result.artifact_path.display()
-    );
+    ));
     if let Some(cache) = &result.result.cache {
         text.push_str(&format!(
             "\nReused report from {} with zero inference calls.",

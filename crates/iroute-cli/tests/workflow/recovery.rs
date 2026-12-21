@@ -78,6 +78,7 @@ fn interrupted_process_worker() {
                 verify_with: env::var_os(REVIEW_ENV).map(|_| iroute_core::Position::Architect),
                 reuse: false,
                 chatgpt_preview: None,
+                auto_route: false,
             },
             progress,
         )

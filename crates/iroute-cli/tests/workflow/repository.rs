@@ -68,7 +68,11 @@ fn repository_review_verifies_citations_and_records_actual_git_coverage() {
             Some((30, 20)),
         )),
     ]);
-    let project = configured_project(mock.port, "[reporting]\noutput_format = 'json'\n");
+    // A review runs on the architect slot, pinned here to the same model.
+    let project = configured_project(
+        mock.port,
+        "[reporting]\noutput_format = 'json'\n[slots.architect]\nmodel = 'ollama/test-model'\n",
+    );
     let root = project.path();
     repo(root);
     let output = invoke(
@@ -146,7 +150,11 @@ fn repository_rejects_a_finding_without_a_valid_citation() {
                 None,
             )),
         ]);
-        let project = configured_project(mock.port, "");
+        // A review runs on the architect slot, pinned here to the same model.
+        let project = configured_project(
+            mock.port,
+            "[slots.architect]\nmodel = 'ollama/test-model'\n",
+        );
         let root = project.path();
         repo(root);
         let result = structured(&invoke(root, &["review", "src/auth.rs", "--json"]), 5);

@@ -2,7 +2,7 @@ schema_version = 1
 
 [execution]
 profile = "balanced"
-effort = "medium"
+effort = "auto"
 reasoning = "auto"
 max_parallel_tasks = 2
 

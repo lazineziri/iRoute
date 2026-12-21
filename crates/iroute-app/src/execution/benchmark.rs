@@ -334,6 +334,7 @@ fn routed(case: &Case, paths: &ProjectPaths, config: &Config, warm: bool) -> Sam
             verify_with: None,
             reuse: true,
             chatgpt_preview: None,
+            auto_route: false,
         },
         |_| {},
     ) {
