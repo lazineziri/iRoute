@@ -43,7 +43,7 @@ fn fixtures(root: &Path) {
     fs::write(root.join("notes.txt"), SOURCE).unwrap();
     fs::write(root.join("suite.json"), json!({
         "schema_version":1,
-        "cases":[{"id":"buffer", "goal":"Report the active buffer color.", "input":"notes.txt", "required":["blue"], "forbidden":["green"]}]
+        "cases":[{"id":"buffer", "goal":"Summarize the active buffer color.", "input":"notes.txt", "required":["blue"], "forbidden":["green"]}]
     }).to_string()).unwrap();
 }
 
@@ -86,7 +86,7 @@ fn benchmark_measures_identical_requests_and_compares_latest_project_reports() {
     let artifact_path = second["artifact_path"].as_str().unwrap();
     let artifact = fs::read_to_string(artifact_path).unwrap();
     assert!(!artifact.contains(SOURCE));
-    assert!(!artifact.contains("Report the active buffer color."));
+    assert!(!artifact.contains("Summarize the active buffer color."));
     let artifact: Value = serde_json::from_str(&artifact).unwrap();
     assert_eq!(artifact["report"], second["report"]);
     assert!(!root.join(".iroute/state.db").exists());

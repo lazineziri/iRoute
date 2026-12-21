@@ -666,7 +666,8 @@ fn styled_report(
 fn same_model(result: &RunOutcome) -> bool {
     let drafted = &result.result.executor;
     result.review.as_ref().is_some_and(|review| {
-        review.executor.provider == drafted.provider && review.executor.model == drafted.model
+        review.executor.provider == drafted.provider
+            && iroute_app::routing::same_model(&review.executor.model, &drafted.model)
     })
 }
 

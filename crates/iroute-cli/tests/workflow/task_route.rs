@@ -18,6 +18,16 @@ fn second(port: u16, slot: &str) -> String {
     )
 }
 
+/// Config that binds the given slots to an API model, which a run without
+/// `--allow-remote` may not use.
+fn remote(slots: &[&str]) -> String {
+    let mut config = String::from("[providers.openai]\ntype = 'openai-api'\n");
+    for slot in slots {
+        config.push_str(&format!("[slots.{slot}]\nmodel = 'openai/example'\n"));
+    }
+    config
+}
+
 fn draft() -> Vec<Reply> {
     vec![
         Reply::show(SHOW_OK),
@@ -188,6 +198,9 @@ fn high_risk_goal_needs_a_two_call_budget() {
     let project = configured_project(1, "[budget]\nmax_model_calls = 1\n");
     let result = structured(&invoke(project.path(), &["run", RISKY_GOAL, "--json"]), 6);
     assert_eq!(result["error"]["code"], "budget_exceeded");
+    let message = result["error"]["message"].as_str().unwrap();
+    assert!(message.contains("high risk"), "{message}");
+    assert!(message.contains("two-call budget"), "{message}");
     assert!(!project.path().join(".iroute/state.db").exists());
 }
 
@@ -227,6 +240,7 @@ fn reuse_runs_without_the_check() {
     );
     assert_eq!(data["task_route"]["risk"], "high");
     assert!(data["task_route"].get("checked_by").is_none());
+    assert_eq!(data["task_route"]["unchecked"], "reuse");
     assert!(data.get("review").is_none());
     assert_eq!(
         task_states(&db(root)),
@@ -367,6 +381,72 @@ fn text_output_says_when_the_same_model_checked_its_own_draft() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(
         text.contains("- effort low - checked by architect (same model)\n"),
+        "{text}"
+    );
+    mock.finish();
+}
+
+#[test]
+fn verify_with_naming_the_task_s_slot_leaves_the_draft_on_the_worker() {
+    let worker = serve(draft());
+    let architect = serve(verdict(true));
+    let project = configured_project(worker.port, &second(architect.port, "architect"));
+    let data = run(
+        project.path(),
+        &["run", REVIEW_GOAL, "--verify-with", "architect", "--json"],
+    );
+    assert_eq!(data["result"]["executor"]["provider"], "ollama");
+    assert_eq!(data["review"]["executor"]["provider"], "review");
+    assert_eq!(data["task_route"]["label"], "review");
+    assert_eq!(data["task_route"]["slot"], "worker");
+    assert_eq!(data["task_route"]["checked_by"], "architect");
+    worker.finish();
+    architect.finish();
+}
+
+#[test]
+fn a_task_slot_the_run_may_not_use_leaves_the_goal_on_the_worker() {
+    let worker = serve(draft());
+    let project = configured_project(worker.port, &remote(&["architect"]));
+    let data = run(project.path(), &["run", REVIEW_GOAL, "--json"]);
+    assert_eq!(data["result"]["executor"]["provider"], "ollama");
+    assert_eq!(data["task_route"]["label"], "review");
+    assert_eq!(data["task_route"]["slot"], "worker");
+    assert_eq!(data["task_route"]["effort"], "high");
+    worker.finish();
+}
+
+#[test]
+fn the_check_moves_to_a_slot_the_run_may_use() {
+    let worker = serve(draft());
+    let executor = serve(verdict(true));
+    let extra = format!(
+        "{}{}",
+        second(executor.port, "executor"),
+        remote(&["architect"])
+    );
+    let project = configured_project(worker.port, &extra);
+    let data = run(project.path(), &["run", RISKY_GOAL, "--json"]);
+    assert_eq!(data["result"]["executor"]["provider"], "ollama");
+    assert_eq!(data["review"]["executor"]["provider"], "review");
+    assert_eq!(data["task_route"]["checked_by"], "executor");
+    worker.finish();
+    executor.finish();
+}
+
+#[test]
+fn the_drafting_slot_checks_when_no_other_slot_may_be_used() {
+    let mock = serve(draft().into_iter().chain(verdict(true)).collect());
+    let project = configured_project(mock.port, &remote(&["architect", "executor"]));
+    let output = invoke(project.path(), &["run", RISKY_GOAL]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("- effort low - checked by worker (same model)\n"),
         "{text}"
     );
     mock.finish();

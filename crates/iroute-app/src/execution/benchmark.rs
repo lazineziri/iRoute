@@ -10,7 +10,7 @@ use std::{
 };
 
 use iroute_core::{
-    Config, OutputFormat, Profile, SensitivePolicy, is_model_ref,
+    Config, Effort, OutputFormat, Profile, SensitivePolicy, is_model_ref,
     report::{MAX_REPORT_BYTES, VerifiedDraft},
 };
 use iroute_providers::ChatRequest;
@@ -112,6 +112,12 @@ pub fn run(
 
     let mut trial_config = config.clone();
     trial_config.providers.retain(|id, _| id == provider);
+    // `auto` would let the routed trials follow the task while the direct
+    // ones do not. A fixed level keeps the two requests identical, and it is
+    // the level the report records.
+    if trial_config.execution.effort == Effort::Auto {
+        trial_config.execution.effort = Effort::Medium;
+    }
     trial_config.slots.worker.model = model.into();
     trial_config.slots.worker.fallback.clear();
     trial_config.security.allowed_paths = vec![SOURCE_NAME.into()];

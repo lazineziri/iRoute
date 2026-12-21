@@ -203,12 +203,16 @@ pub struct TaskRouteRecord {
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked_by: Option<String>,
+    /// Why a high-risk goal ran without the automatic check: `reuse`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unchecked: Option<String>,
 }
 
 /// Capability tags that carry the decision in the plan, whose format is
 /// closed to new fields: the matched rule on the draft task, and a marker on
 /// the review task of a check the user did not ask for.
 const ROUTE_RULE_TAG: &str = "route-rule:";
+const UNCHECKED_TAG: &str = "unchecked:";
 const INDEPENDENT_MODEL_TAG: &str = "independent-model";
 
 fn route_rule(plan: &TaskPlan) -> Option<&str> {
@@ -239,6 +243,11 @@ pub(crate) fn task_route(plan: &TaskPlan, result: &TaskResult) -> Option<TaskRou
             .iter()
             .find(|task| task.id == REVIEW_TASK)
             .and_then(|task| task.preferred_slot.clone()),
+        unchecked: draft
+            .capabilities
+            .iter()
+            .find_map(|tag| tag.strip_prefix(UNCHECKED_TAG))
+            .map(str::to_owned),
     })
 }
 
@@ -250,6 +259,9 @@ struct Decision {
     effort: Effort,
     verify_with: Option<Position>,
     automatic_check: bool,
+    /// Why a high-risk goal runs without the automatic check, when the
+    /// reason is one the output states.
+    unchecked: Option<&'static str>,
 }
 
 impl Decision {
@@ -262,8 +274,32 @@ impl Decision {
         let classification = (!request.source_summary && request.chatgpt_preview.is_none())
             .then(|| classify::classify(request.goal, command, input_bytes, MAX_INPUT_BYTES));
         let manual = config.execution.profile == Profile::Manual;
+        // A slot this run may not use is passed over: one bound to an API
+        // model in a run without `--allow-remote`, say. A goal that ran
+        // before the task chose its slot then still runs. When no slot can
+        // be used, as in a project without a provider, the task's choice
+        // stands and the run reports why it cannot start.
+        let usable = |position: Position| {
+            Route::new(
+                config,
+                RouteOptions {
+                    position,
+                    ..request.route
+                },
+            )
+            .is_ok()
+        };
         let position = match &classification {
-            Some(classification) if request.auto_route && !manual => classification.position,
+            // The slot named in `--verify-with` reviews the draft, so the
+            // draft is not moved onto it.
+            Some(classification)
+                if request.auto_route
+                    && !manual
+                    && request.verify_with != Some(classification.position)
+                    && (usable(classification.position) || !usable(request.route.position)) =>
+            {
+                classification.position
+            }
             _ => request.route.position,
         };
         let effort = match (config.execution.effort, &classification) {
@@ -271,16 +307,32 @@ impl Decision {
             (Effort::Auto, None) => Effort::Medium,
             (fixed, _) => fixed,
         };
-        let automatic_check = command == TaskCommand::Goal
+        let wants_check = command == TaskCommand::Goal
             && !manual
             && request.verify_with.is_none()
-            && !request.reuse
             && classification
                 .as_ref()
                 .is_some_and(|classification| classification.risk == Risk::High);
+        // Reuse and a review cannot be combined, so reuse wins and the
+        // output says the check was left out.
+        let automatic_check = wants_check && !request.reuse;
+        let unchecked = (wants_check && request.reuse).then_some("reuse");
         Self {
             verify_with: if automatic_check {
-                Some(classify::check_position(position))
+                // The other strong slot, or failing that the drafting slot
+                // itself, when the first choice cannot be used in this run.
+                let preferred = classify::check_position(position);
+                Some(
+                    [preferred, Position::Executor, Position::Architect]
+                        .into_iter()
+                        .filter(|candidate| *candidate != position)
+                        .find(|candidate| usable(*candidate))
+                        .unwrap_or(if usable(position) {
+                            position
+                        } else {
+                            preferred
+                        }),
+                )
             } else {
                 request.verify_with
             },
@@ -288,6 +340,7 @@ impl Decision {
             position,
             effort,
             automatic_check,
+            unchecked,
         }
     }
 
@@ -317,6 +370,9 @@ impl Decision {
                 task.risk = classification.risk.name().into();
                 task.capabilities
                     .push(format!("{ROUTE_RULE_TAG}{}", classification.rule));
+                if let Some(reason) = self.unchecked {
+                    task.capabilities.push(format!("{UNCHECKED_TAG}{reason}"));
+                }
             } else if task.id == REVIEW_TASK && self.automatic_check {
                 task.capabilities.push(INDEPENDENT_MODEL_TAG.into());
             }
@@ -402,6 +458,11 @@ pub fn run(
     let input_bytes = input.as_ref().map_or(0, |input| input.text.len() as u64);
     let decision = Decision::new(config, &request, TaskCommand::Goal, input_bytes);
     let (config, request) = decision.apply(config, request);
+    if decision.automatic_check && config.budget.max_model_calls < 2 {
+        return Err(RunError::budget(
+            "This goal is high risk, so a second model checks the draft, and that requires a two-call budget. Raise budget.max_model_calls, or use the manual profile to run without the check.",
+        ));
+    }
     if decision.classification.is_some() {
         validate_run(&config, &request)?;
     }

@@ -305,8 +305,15 @@ pub fn route_lines(style: Style, route: &TaskRouteRecord, same_model: bool) -> S
         if same_model {
             text.push_str(" (same model)");
         }
+    } else if let Some(reason) = unchecked(route) {
+        text.push_str(&format!(" {dot} {reason}"));
     }
     text
+}
+
+/// What to say when a high-risk goal ran without the automatic check.
+fn unchecked(route: &TaskRouteRecord) -> Option<&'static str> {
+    (route.unchecked.as_deref() == Some("reuse")).then_some("not checked (--reuse)")
 }
 
 /// A path as shown to someone working in `base`: from there when it is
@@ -330,12 +337,11 @@ pub fn result_route(
     if !already_shown {
         return Some(route_lines(style, route, same_model));
     }
-    let slot = route.checked_by.as_ref()?;
-    let mut text = format!(
-        "{}  {}",
-        style.paint(Role::Dim, "Check"),
-        terminal_text(slot)
-    );
+    let label = style.paint(Role::Dim, "Check");
+    let Some(slot) = &route.checked_by else {
+        return unchecked(route).map(|reason| format!("{label}  {reason}"));
+    };
+    let mut text = format!("{label}  {}", terminal_text(slot));
     if same_model {
         text.push_str(" (same model)");
     }
@@ -463,6 +469,7 @@ mod tests {
             provider: "ollama".into(),
             model: "big".into(),
             checked_by: Some("executor".into()),
+            unchecked: None,
         }
     }
 
@@ -574,6 +581,27 @@ mod tests {
         assert_eq!(
             relative(Path::new("/work/project-2/a.md"), base),
             "/work/project-2/a.md"
+        );
+    }
+
+    #[test]
+    fn a_high_risk_route_says_when_reuse_left_the_check_out() {
+        let reused = TaskRouteRecord {
+            checked_by: None,
+            unchecked: Some("reuse".into()),
+            ..route()
+        };
+        assert!(
+            route_lines(Style::PLAIN, &reused, false)
+                .ends_with("- effort max - not checked (--reuse)")
+        );
+        assert!(
+            route_lines(UNICODE, &reused, false)
+                .ends_with("\u{b7} effort max \u{b7} not checked (--reuse)")
+        );
+        assert_eq!(
+            result_route(Style::PLAIN, &reused, false, true).as_deref(),
+            Some("Check  not checked (--reuse)")
         );
     }
 

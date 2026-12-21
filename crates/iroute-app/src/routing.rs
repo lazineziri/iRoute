@@ -432,6 +432,21 @@ pub(crate) fn rank(
         .collect()
 }
 
+/// Whether two model names, with or without their provider, mean the same
+/// model. Ollama reads a name without a tag as its `latest` tag, so a slot
+/// bound to `big` and a listing of `big:latest` are one model.
+pub fn same_model(left: &str, right: &str) -> bool {
+    fn tagged(model: &str) -> String {
+        let name = model.rsplit('/').next().unwrap_or(model);
+        if name.contains(':') {
+            model.to_owned()
+        } else {
+            format!("{model}:latest")
+        }
+    }
+    tagged(left) == tagged(right)
+}
+
 /// The order in which a slot's models are tried: discovered ones, then the
 /// slot's own bindings, with an avoided model moved to the end.
 fn candidates(discovered: Vec<String>, pinned: &[String], avoid: Option<&str>) -> Vec<String> {
@@ -440,7 +455,9 @@ fn candidates(discovered: Vec<String>, pinned: &[String], avoid: Option<&str>) -
         .filter(|reference| !pinned.contains(reference))
         .collect();
     references.extend(pinned.iter().cloned());
-    if let Some(index) = avoid.and_then(|avoid| references.iter().position(|item| item == avoid)) {
+    if let Some(index) =
+        avoid.and_then(|avoid| references.iter().position(|item| same_model(item, avoid)))
+    {
         let avoided = references.remove(index);
         references.push(avoided);
     }
@@ -876,6 +893,28 @@ mod tests {
         );
         assert_eq!(rank(vec![local("l/only", 5)], Worker, Balanced), ["l/only"]);
         assert!(rank(vec![], Worker, Balanced).is_empty());
+    }
+
+    #[test]
+    fn a_name_without_a_tag_is_the_latest_tag_of_that_model() {
+        assert!(same_model("big", "big:latest"));
+        assert!(same_model("ollama/big:latest", "ollama/big"));
+        assert!(same_model("big:q4", "big:q4"));
+        assert!(!same_model("big:q4", "big:latest"));
+        assert!(!same_model("big", "bigger"));
+        assert!(!same_model("ollama/big", "review/big"));
+        // The draft's slot was bound without a tag; the provider lists the tag.
+        assert_eq!(
+            candidates(
+                vec![
+                    "ollama/big:latest".to_owned(),
+                    "ollama/mid:latest".to_owned()
+                ],
+                &[],
+                Some("ollama/big")
+            ),
+            ["ollama/mid:latest", "ollama/big:latest"]
+        );
     }
 
     #[test]
